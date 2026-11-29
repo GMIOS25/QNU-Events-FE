@@ -8,7 +8,12 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { ArrowLeft, Save, Calendar, Users, Award, MapPin, LocateFixed, QrCode } from 'lucide-react';
 import { toLocalDateTimeInput } from '../../lib/time';
 import { type AttendanceMethod, type EventUpsert, COMMON_ACTIVITY_TYPES } from './types';
-import { DEFAULT_GPS_RADIUS_METERS, requestCurrentGpsPosition } from '../attendance/gpsUtils';
+import {
+  DEFAULT_GPS_RADIUS_METERS,
+  MAX_GPS_RADIUS_METERS,
+  MIN_GPS_RADIUS_METERS,
+  requestCurrentGpsPosition,
+} from '../attendance/gpsUtils';
 
 export const EventFormPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -140,8 +145,14 @@ export const EventFormPage: React.FC = () => {
         if (!gpsLng.trim() || !Number.isFinite(parsedGpsLng) || parsedGpsLng < -180 || parsedGpsLng > 180) {
           throw new Error('Kinh độ tâm sự kiện (Longitude) phải là số hợp lệ trong khoảng [-180, 180].');
         }
-        if (!Number.isInteger(parsedRadius) || parsedRadius < 10 || parsedRadius > 1000) {
-          throw new Error('Bán kính điểm danh GPS phải là số nguyên từ 10 đến 1000 mét.');
+        if (
+          !Number.isInteger(parsedRadius) ||
+          parsedRadius < MIN_GPS_RADIUS_METERS ||
+          parsedRadius > MAX_GPS_RADIUS_METERS
+        ) {
+          throw new Error(
+            `Bán kính điểm danh GPS phải là số nguyên từ ${MIN_GPS_RADIUS_METERS} đến ${MAX_GPS_RADIUS_METERS} mét.`
+          );
         }
       }
 
@@ -459,9 +470,9 @@ export const EventFormPage: React.FC = () => {
                     <Field
                       label="Bán kính cho phép (mét)"
                       type="number"
-                      min={10}
-                      max={1000}
-                      placeholder="60"
+                      min={MIN_GPS_RADIUS_METERS}
+                      max={MAX_GPS_RADIUS_METERS}
+                      placeholder={String(DEFAULT_GPS_RADIUS_METERS)}
                       value={allowedRadiusMeters}
                       onChange={(e) => setAllowedRadiusMeters(e.target.value)}
                       required

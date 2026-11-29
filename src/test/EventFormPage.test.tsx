@@ -125,9 +125,10 @@ describe('EventFormPage edit flow [QE-65]', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Vị trí GPS/i }));
 
     expect(screen.getByTestId('gps-config-section')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('50')).toHaveValue(50);
     fireEvent.change(screen.getByPlaceholderText('VD: 13.758900'), { target: { value: '13.7589' } });
     fireEvent.change(screen.getByPlaceholderText('VD: 109.218300'), { target: { value: '109.2183' } });
-    fireEvent.change(screen.getByPlaceholderText('60'), { target: { value: '80' } });
+    fireEvent.change(screen.getByPlaceholderText('50'), { target: { value: '80' } });
 
     clickSave();
 
@@ -144,19 +145,19 @@ describe('EventFormPage edit flow [QE-65]', () => {
     );
   });
 
-  it('validates GPS radius range (10..1000m) before submitting [QE-55]', async () => {
+  it('validates GPS radius range (10..500m) before submitting [QE-55]', async () => {
     await openHydratedEditPage();
 
     fireEvent.click(screen.getByRole('radio', { name: /Vị trí GPS/i }));
     fireEvent.change(screen.getByPlaceholderText('VD: 13.758900'), { target: { value: '13.7589' } });
     fireEvent.change(screen.getByPlaceholderText('VD: 109.218300'), { target: { value: '109.2183' } });
-    fireEvent.change(screen.getByPlaceholderText('60'), { target: { value: '5' } });
+    fireEvent.change(screen.getByPlaceholderText('50'), { target: { value: '501' } });
 
     const form = screen.getByRole('button', { name: /Lưu thay đổi/i }).closest('form')!;
     fireEvent.submit(form);
 
     const banner = await screen.findByRole('alert');
-    expect(banner).toHaveTextContent('Bán kính điểm danh GPS phải là số nguyên từ 10 đến 1000 mét.');
+    expect(banner).toHaveTextContent('Bán kính điểm danh GPS phải là số nguyên từ 10 đến 500 mét.');
     expect(eventsApi.updateEvent).not.toHaveBeenCalled();
   });
 
@@ -230,6 +231,6 @@ describe('EventFormPage edit flow [QE-65]', () => {
     expect(screen.getByRole('radio', { name: /Vị trí GPS/i })).toBeChecked();
     expect(screen.getByPlaceholderText('VD: 13.758900')).toHaveValue(13.7589);
     expect(screen.getByPlaceholderText('VD: 109.218300')).toHaveValue(109.2183);
-    expect(screen.getByPlaceholderText('60')).toHaveValue(120);
+    expect(screen.getByPlaceholderText('50')).toHaveValue(120);
   });
 });

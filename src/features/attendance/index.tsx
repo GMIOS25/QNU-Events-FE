@@ -21,7 +21,6 @@ import { createIdempotencyKey } from '../../lib/idempotency';
 import type { EventDetail, AttendanceErrorDetails, GpsCheckInRequest } from '../events/types';
 import {
   DEFAULT_GPS_RADIUS_METERS,
-  MAX_TRUSTED_GPS_ACCURACY_METERS,
   formatDistanceMeters,
   requestCurrentGpsPosition,
 } from './gpsUtils';
@@ -71,7 +70,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
   const isLimitReached = !acceptedAt && (!canRetry || attemptCount >= maxAttempts);
   const allowedRadiusMeters = event?.allowedRadiusMeters ?? DEFAULT_GPS_RADIUS_METERS;
-  const isGpsConfigured = !isGpsMethod || (event?.gpsLat != null && event?.gpsLng != null);
+  const isGpsConfigured =
+    !isGpsMethod ||
+    event?.allowedRadiusMeters != null ||
+    (event?.gpsLat != null && event?.gpsLng != null);
 
   const handleCheckInError = (err: any) => {
     const apiError = err?.apiError;
@@ -359,13 +361,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
           {isGpsMethod ? (
             <div className="space-y-3" data-testid="gps-attendance-panel">
-              {isGpsConfigured && event?.gpsLat != null && event?.gpsLng != null && (
+              {isGpsConfigured && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
                   <span>
-                    <strong>Tâm sự kiện:</strong> {event.gpsLat.toFixed(6)}, {event.gpsLng.toFixed(6)}
-                  </span>
-                  <span>
-                    <strong>Bán kính cho phép:</strong> {allowedRadiusMeters} m
+                    <strong>Bán kính điểm danh cho phép:</strong> {allowedRadiusMeters} m xung quanh địa điểm sự kiện
                   </span>
                 </div>
               )}
@@ -421,22 +420,8 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                 )}
               </div>
 
-              {lastPosition && lastPosition.accuracyMeters > MAX_TRUSTED_GPS_ACCURACY_METERS && (
-                <div
-                  data-testid="gps-low-accuracy-advisory"
-                  className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 text-xs"
-                >
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Độ sai số tín hiệu GPS hiện tại khá cao (±
-                    {Math.round(lastPosition.accuracyMeters)} m &gt; {MAX_TRUSTED_GPS_ACCURACY_METERS} m).
-                    Nếu điểm danh thành công, bản ghi có thể được Ban tổ chức đưa vào diện hậu kiểm.
-                  </span>
-                </div>
-              )}
-
               <p className="text-xs text-slate-400">
-                * Lưu ý bảo mật: Vị trí GPS được xác thực trực tiếp trên máy chủ theo khoảng cách Haversine. Tối đa {maxAttempts} lần thử ngoài phạm vi trước khi bị tạm khóa.
+                * Lưu ý bảo mật: Vị trí GPS được xác thực trực tiếp trên máy chủ. Tối đa {maxAttempts} lần thử ngoài phạm vi trước khi bị tạm khóa.
               </p>
             </div>
           ) : (

@@ -160,12 +160,14 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     });
   });
 
-  it('1. Hiển thị giao diện điểm danh GPS, tọa độ tâm, bán kính 60 m và bộ đếm 0/3', () => {
+  it('1. Hiển thị giao diện điểm danh GPS, bán kính cho phép và bộ đếm 0/3 mà KHÔNG làm lộ tọa độ tâm sự kiện', () => {
     renderWithProviders(<AttendanceSlot eventId="evt-gps-201" event={mockGpsEvent} />);
 
     expect(screen.getByText('Điểm danh sự kiện (GPS)')).toBeInTheDocument();
     expect(screen.getByTestId('gps-attendance-panel')).toBeInTheDocument();
-    expect(screen.getByText(/13\.758900, 109\.218300/)).toBeInTheDocument();
+    expect(screen.getByText(/Bán kính điểm danh cho phép:/i)).toBeInTheDocument();
+    expect(screen.queryByText(/13\.758900/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/109\.218300/)).not.toBeInTheDocument();
     expect(screen.getByTestId('attempt-counter-badge')).toHaveTextContent('Lượt gửi xác nhận: 0/3');
     expect(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i })).toBeEnabled();
   });
@@ -279,7 +281,7 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(screen.getByTestId('attempt-counter-badge')).toHaveTextContent('Lượt gửi xác nhận: 0/3');
   });
 
-  it('6. Sai số GPS cao (> 100m) vẫn gửi lên server, hiện khuyến cáo nếu lỗi và vẫn chấp nhận khi server trả ACCEPTED', async () => {
+  it('6. Sai số GPS cao (> 100m) vẫn gửi lên server và KHÔNG làm lộ ngưỡng chống gian lận hay thông báo hậu kiểm (A-QE55-02 / BR-ATT-07)', async () => {
     mockGeolocationSuccess(13.75895, 109.2183, 250.0);
     vi.spyOn(eventsApi, 'checkInGps').mockRejectedValueOnce(
       new ApiErrorException(422, {
@@ -302,22 +304,37 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('gps-low-accuracy-advisory')).toBeInTheDocument();
+      expect(screen.getByTestId('gps-last-reading')).toHaveTextContent('±250 m');
     });
-    expect(screen.getByTestId('gps-last-reading')).toHaveTextContent('±250 m');
+    expect(screen.queryByTestId('gps-low-accuracy-advisory')).not.toBeInTheDocument();
+    expect(screen.queryByText(/hậu kiểm/i)).not.toBeInTheDocument();
   });
 
-  it('7. Sự kiện GPS chưa cấu hình tọa độ -> hiển thị cảnh báo và vô hiệu hóa nút điểm danh', () => {
+  it('7. Sự kiện GPS chưa cấu hình (thiếu cả bán kính & tọa độ) bị vô hiệu hóa; sự kiện đã ẩn tọa độ tâm cho SV nhưng có bán kính vẫn bấm được', () => {
     const unconfiguredEvent: EventDetail = {
       ...mockGpsEvent,
       gpsLat: null,
       gpsLng: null,
+      allowedRadiusMeters: null,
     };
 
-    renderWithProviders(<AttendanceSlot eventId="evt-gps-201" event={unconfiguredEvent} />);
+    const { unmount } = renderWithProviders(
+      <AttendanceSlot eventId="evt-gps-201" event={unconfiguredEvent} />
+    );
 
     expect(screen.getByText(/Sự kiện chưa được cấu hình tọa độ tâm GPS/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i })).toBeDisabled();
+
+    unmount();
+
+    const studentMaskedEvent: EventDetail = {
+      ...mockGpsEvent,
+      gpsLat: null,
+      gpsLng: null,
+      allowedRadiusMeters: 50,
+    };
+    renderWithProviders(<AttendanceSlot eventId="evt-gps-201" event={studentMaskedEvent} />);
+    expect(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i })).toBeEnabled();
   });
 
   it('8. Xử lý lỗi POSITION_UNAVAILABLE (code 2) và TIMEOUT (code 3) từ thiết bị mà không gọi API', async () => {

@@ -1,7 +1,8 @@
 import type { GpsCheckInRequest } from '../events/types';
 
-export const DEFAULT_GPS_RADIUS_METERS = 60;
-export const MAX_TRUSTED_GPS_ACCURACY_METERS = 100;
+export const DEFAULT_GPS_RADIUS_METERS = 50;
+export const MIN_GPS_RADIUS_METERS = 10;
+export const MAX_GPS_RADIUS_METERS = 500;
 
 export const GEOLOCATION_OPTIONS: PositionOptions = {
   enableHighAccuracy: true,
