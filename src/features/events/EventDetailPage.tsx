@@ -24,6 +24,7 @@ import {
   GraduationCap,
 } from 'lucide-react';
 import type { PreviewResponse } from './types';
+import { DEFAULT_GPS_RADIUS_METERS } from '../attendance/gpsUtils';
 
 export const EventDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -321,7 +322,7 @@ export const EventDetailPage: React.FC = () => {
                 <p>
                   • <strong>Điểm danh GPS:</strong> Tâm ({previewData.event.gpsLat?.toFixed(6) ?? 'Chưa cấu hình'},{' '}
                   {previewData.event.gpsLng?.toFixed(6) ?? 'Chưa cấu hình'}) — Bán kính{' '}
-                  {previewData.event.allowedRadiusMeters ?? 60} m
+                  {previewData.event.allowedRadiusMeters ?? DEFAULT_GPS_RADIUS_METERS} m
                 </p>
               ) : (
                 <p>• <strong>Chu kỳ mã QR:</strong> Xoay vòng mỗi {previewData.event.qrRotationSeconds}s</p>
