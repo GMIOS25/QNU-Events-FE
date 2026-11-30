@@ -22,7 +22,7 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
     const onUnauthorized = vi.fn();
     setOnUnauthorizedHandler(onUnauthorized);
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(
         JSON.stringify({
           code: 'INVALID_CREDENTIALS',
@@ -34,6 +34,13 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
 
     await expect(
       apiClient('/api/v1/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ loginId: 'sv001', password: 'wrong' }),
+      })
+    ).rejects.toBeInstanceOf(ApiErrorException);
+
+    await expect(
+      apiClient('/api/v1/auth/login/', {
         method: 'POST',
         body: JSON.stringify({ loginId: 'sv001', password: 'wrong' }),
       })

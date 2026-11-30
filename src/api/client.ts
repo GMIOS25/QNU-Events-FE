@@ -65,7 +65,7 @@ export function resolveApiUrl(
 }
 
 function isLoginEndpoint(targetUrl: string): boolean {
-  const pathOnly = targetUrl.split(/[?#]/)[0];
+  const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
   return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
 }
 
