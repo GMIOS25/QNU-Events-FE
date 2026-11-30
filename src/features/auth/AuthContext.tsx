@@ -7,12 +7,23 @@ import { apiClient, setTokenProvider, setOnUnauthorizedHandler } from '../../api
 const TOKEN_KEY = 'qnu_events_access_token';
 const USER_KEY = 'qnu_events_user_info';
 
+export interface SessionNotice {
+  code: string;
+  message: string;
+}
+
+function clearLegacyLocalStorageTokens() {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+}
+
 function readStoredToken(): string | null {
-  return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
+  clearLegacyLocalStorageTokens();
+  return sessionStorage.getItem(TOKEN_KEY);
 }
 
 function readStoredUser(): UserInfo | null {
-  const cached = sessionStorage.getItem(USER_KEY) ?? localStorage.getItem(USER_KEY);
+  const cached = sessionStorage.getItem(USER_KEY);
   if (cached) {
     try {
       return JSON.parse(cached);
@@ -24,11 +35,28 @@ function readStoredUser(): UserInfo | null {
 }
 
 function writeStoredUser(userInfo: UserInfo) {
-  const serialized = JSON.stringify(userInfo);
   if (sessionStorage.getItem(TOKEN_KEY)) {
-    sessionStorage.setItem(USER_KEY, serialized);
-  } else if (localStorage.getItem(TOKEN_KEY)) {
-    localStorage.setItem(USER_KEY, serialized);
+    sessionStorage.setItem(USER_KEY, JSON.stringify(userInfo));
+  }
+}
+
+function mapUnauthorizedNotice(reasonCode?: string): SessionNotice {
+  switch (reasonCode) {
+    case 'SESSION_EXPIRED':
+      return {
+        code: 'SESSION_EXPIRED',
+        message: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      };
+    case 'SESSION_REVOKED':
+      return {
+        code: 'SESSION_REVOKED',
+        message: 'Phiên đăng nhập đã bị thu hồi hoặc đã đăng xuất khỏi hệ thống.',
+      };
+    default:
+      return {
+        code: reasonCode || 'UNAUTHENTICATED',
+        message: 'Phiên làm việc không còn hiệu lực. Vui lòng đăng nhập lại.',
+      };
   }
 }
 
@@ -36,6 +64,8 @@ interface AuthContextType {
   user: UserInfo | null;
   token: string | null;
   isLoading: boolean;
+  sessionNotice: SessionNotice | null;
+  clearSessionNotice: () => void;
   login: (loginId: string, password: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   hasRole: (role: UserRole) => boolean;
@@ -52,12 +82,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [user, setUser] = useState<UserInfo | null>(() => readStoredUser());
+  const [sessionNotice, setSessionNotice] = useState<SessionNotice | null>(null);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const tokenRef = useRef<string | null>(token);
   const skipNextMeCheckRef = useRef<boolean>(false);
 
   const queryClient = useQueryClient();
+
+  const clearSessionNotice = useCallback(() => {
+    setSessionNotice(null);
+  }, []);
 
   const clearSession = useCallback(() => {
     tokenRef.current = null;
@@ -66,8 +101,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    clearLegacyLocalStorageTokens();
     // Xóa dữ liệu đã cache của phiên trước (lịch sử, đăng ký...) để người đăng nhập sau
     // trên cùng thiết bị không thấy dữ liệu của người khác (UC021 A3).
     queryClient.clear();
@@ -76,7 +110,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     tokenRef.current = token;
     setTokenProvider(() => tokenRef.current);
-    setOnUnauthorizedHandler(() => {
+    setOnUnauthorizedHandler((reasonCode) => {
+      if (tokenRef.current) {
+        setSessionNotice(mapUnauthorizedNotice(reasonCode));
+      }
       clearSession();
     });
   }, [token, clearSession]);
@@ -108,7 +145,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loadUser();
   }, [token, clearSession]);
 
-  const login = async (loginId: string, password: string, remember = false) => {
+  const login = async (loginId: string, password: string, _remember = false) => {
+    void _remember;
+    setSessionNotice(null);
     const res = await apiClient<LoginResponse>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ loginId, password }),
@@ -125,20 +164,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(res.user);
     setIsLoading(false);
 
-    if (remember) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      sessionStorage.removeItem(USER_KEY);
-      localStorage.setItem(TOKEN_KEY, res.accessToken);
-      localStorage.setItem(USER_KEY, JSON.stringify(res.user));
-    } else {
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
-      sessionStorage.setItem(TOKEN_KEY, res.accessToken);
-      sessionStorage.setItem(USER_KEY, JSON.stringify(res.user));
-    }
+    // Chưa lưu raw JWT vào localStorage khi chưa có Refresh Cookie HttpOnly (QE-30).
+    clearLegacyLocalStorageTokens();
+    sessionStorage.setItem(TOKEN_KEY, res.accessToken);
+    sessionStorage.setItem(USER_KEY, JSON.stringify(res.user));
   };
 
   const logout = async () => {
+    setSessionNotice(null);
     try {
       if (token) {
         await apiClient('/api/v1/auth/logout', { method: 'POST' });
@@ -164,6 +197,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         token,
         isLoading,
+        sessionNotice,
+        clearSessionNotice,
         login,
         logout,
         hasRole,

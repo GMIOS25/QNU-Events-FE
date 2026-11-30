@@ -18,15 +18,55 @@ export class ApiErrorException extends Error {
   }
 }
 
+type UnauthorizedHandler = (reasonCode?: string) => void;
+
 let tokenProvider: (() => string | null) | null = null;
-let onUnauthorizedHandler: (() => void) | null = null;
+let onUnauthorizedHandler: UnauthorizedHandler | null = null;
 
 export function setTokenProvider(provider: () => string | null) {
   tokenProvider = provider;
 }
 
-export function setOnUnauthorizedHandler(handler: () => void) {
+export function setOnUnauthorizedHandler(handler: UnauthorizedHandler) {
   onUnauthorizedHandler = handler;
+}
+
+export function resolveApiUrl(
+  endpoint: string,
+  rawBaseUrl: string = import.meta.env.VITE_API_URL ?? ''
+): string {
+  if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+    return endpoint;
+  }
+
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const base = rawBaseUrl.trim().replace(/\/+$/, '');
+  if (!base) {
+    return normalizedEndpoint;
+  }
+
+  if (base.startsWith('/')) {
+    if (normalizedEndpoint === base || normalizedEndpoint.startsWith(`${base}/`)) {
+      return normalizedEndpoint;
+    }
+    return `${base}${normalizedEndpoint}`;
+  }
+
+  try {
+    const parsedBase = new URL(base);
+    const basePath = parsedBase.pathname.replace(/\/+$/, '');
+    if (basePath && (normalizedEndpoint === basePath || normalizedEndpoint.startsWith(`${basePath}/`))) {
+      return `${base}${normalizedEndpoint.slice(basePath.length)}`;
+    }
+    return `${base}${normalizedEndpoint}`;
+  } catch {
+    return `${base}${normalizedEndpoint}`;
+  }
+}
+
+function isLoginEndpoint(targetUrl: string): boolean {
+  const pathOnly = targetUrl.split(/[?#]/)[0];
+  return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
 }
 
 export async function apiClient<T>(
@@ -49,7 +89,7 @@ export async function apiClient<T>(
     headers['Idempotency-Key'] = idempotencyKey;
   }
 
-  const url = endpoint.startsWith('http') ? endpoint : endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = resolveApiUrl(endpoint);
 
   const response = await fetch(url, {
     ...restOptions,
@@ -77,8 +117,8 @@ export async function apiClient<T>(
       }
     }
 
-    if (response.status === 401 && onUnauthorizedHandler) {
-      onUnauthorizedHandler();
+    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url)) {
+      onUnauthorizedHandler(errorData?.code);
     }
 
     throw new ApiErrorException(response.status, errorData);
