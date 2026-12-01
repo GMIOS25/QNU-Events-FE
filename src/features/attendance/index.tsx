@@ -21,9 +21,11 @@ import { createIdempotencyKey } from '../../lib/idempotency';
 import type { EventDetail, AttendanceErrorDetails, GpsCheckInRequest } from '../events/types';
 import {
   DEFAULT_GPS_RADIUS_METERS,
+  GeolocationAcquisitionError,
   formatDistanceMeters,
   requestCurrentGpsPosition,
 } from './gpsUtils';
+import { GeoPermissionPrompt, type GeoPermissionState } from './GeoPermissionPrompt';
 
 export interface AttendanceSlotProps {
   eventId: string;
@@ -38,6 +40,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
+  const [geoPermissionOverride, setGeoPermissionOverride] = useState<GeoPermissionState | null>(null);
   const [lastPosition, setLastPosition] = useState<GpsCheckInRequest | null>(null);
   const [pendingGpsSubmission, setPendingGpsSubmission] = useState<{
     payload: GpsCheckInRequest;
@@ -198,11 +201,15 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     try {
       const coords = await requestCurrentGpsPosition();
       const idempotencyKey = createIdempotencyKey();
+      setGeoPermissionOverride('granted');
       setLastPosition(coords);
       setIsLocating(false);
       gpsCheckInMutation.mutate({ payload: coords, idempotencyKey });
     } catch (err: unknown) {
       setIsLocating(false);
+      if (err instanceof GeolocationAcquisitionError && err.code === 1) {
+        setGeoPermissionOverride('denied');
+      }
       setErrorMessage(err instanceof Error ? err.message : 'Không thể lấy vị trí GPS từ thiết bị.');
     }
   };
@@ -361,6 +368,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
           {isGpsMethod ? (
             <div className="space-y-3" data-testid="gps-attendance-panel">
+              {!isLimitReached && isAttendanceOpen && isGpsConfigured && (
+                <GeoPermissionPrompt forcedState={geoPermissionOverride} />
+              )}
+
               {isGpsConfigured && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
                   <span>

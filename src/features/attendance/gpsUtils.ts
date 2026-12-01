@@ -53,12 +53,22 @@ export function mapGeolocationError(error: Partial<GeolocationPositionError> | E
   return error.message || 'Không thể lấy vị trí GPS từ thiết bị.';
 }
 
+export class GeolocationAcquisitionError extends Error {
+  public readonly code?: number;
+
+  constructor(message: string, code?: number) {
+    super(message);
+    this.name = 'GeolocationAcquisitionError';
+    this.code = code;
+  }
+}
+
 export function requestCurrentGpsPosition(
   options: PositionOptions = GEOLOCATION_OPTIONS
 ): Promise<GpsCheckInRequest> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      reject(new Error('Trình duyệt của bạn không hỗ trợ định vị GPS (Geolocation).'));
+      reject(new GeolocationAcquisitionError('Trình duyệt của bạn không hỗ trợ định vị GPS (Geolocation).'));
       return;
     }
 
@@ -71,7 +81,7 @@ export function requestCurrentGpsPosition(
         });
       },
       (geoError) => {
-        reject(new Error(mapGeolocationError(geoError)));
+        reject(new GeolocationAcquisitionError(mapGeolocationError(geoError), geoError?.code));
       },
       options
     );

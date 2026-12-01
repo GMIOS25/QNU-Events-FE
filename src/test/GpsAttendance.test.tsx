@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AttendanceSlot } from '../features/attendance';
+import { GeoPermissionPrompt } from '../features/attendance/GeoPermissionPrompt';
 import {
   formatDistanceMeters,
   mapGeolocationError,
@@ -277,6 +278,7 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/từ chối quyền truy cập vị trí/i);
+    expect(screen.getByTestId('geo-permission-prompt')).toHaveAttribute('data-permission-state', 'denied');
     expect(checkInGpsSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId('attempt-counter-badge')).toHaveTextContent('Lượt gửi xác nhận: 0/3');
   });
@@ -510,5 +512,70 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(key1).toBeTruthy();
     expect(key2).not.toBe(key1);
     expect(key3).not.toBe(key2);
+  });
+});
+
+describe('GeoPermissionPrompt Component (QE-141)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockGeolocationSuccess(13.7589, 109.2183, 10);
+  });
+
+  it('hiển thị hướng dẫn cấp quyền khi trạng thái là prompt', async () => {
+    Object.defineProperty(navigator, 'permissions', {
+      value: {
+        query: vi.fn().mockResolvedValue({ state: 'prompt', onchange: null }),
+      },
+      configurable: true,
+    });
+
+    render(<GeoPermissionPrompt />);
+
+    const prompt = await screen.findByTestId('geo-permission-prompt');
+    expect(prompt).toHaveAttribute('data-permission-state', 'prompt');
+    expect(prompt).toHaveTextContent(/Cần cấp quyền truy cập vị trí để điểm danh GPS/i);
+  });
+
+  it('hiển thị hướng dẫn mở lại quyền khi trạng thái là denied', async () => {
+    Object.defineProperty(navigator, 'permissions', {
+      value: {
+        query: vi.fn().mockResolvedValue({ state: 'denied', onchange: null }),
+      },
+      configurable: true,
+    });
+
+    render(<GeoPermissionPrompt />);
+
+    const prompt = await screen.findByTestId('geo-permission-prompt');
+    expect(prompt).toHaveAttribute('data-permission-state', 'denied');
+    expect(prompt).toHaveTextContent(/Quyền truy cập vị trí đang bị chặn/i);
+  });
+
+  it('ẩn prompt khi trình duyệt đã cấp quyền (granted)', async () => {
+    Object.defineProperty(navigator, 'permissions', {
+      value: {
+        query: vi.fn().mockResolvedValue({ state: 'granted', onchange: null }),
+      },
+      configurable: true,
+    });
+
+    render(<GeoPermissionPrompt />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('geo-permission-prompt')).not.toBeInTheDocument();
+    });
+  });
+
+  it('hiển thị cảnh báo khi trình duyệt không hỗ trợ Geolocation', () => {
+    Object.defineProperty(navigator, 'geolocation', {
+      value: undefined,
+      configurable: true,
+    });
+
+    render(<GeoPermissionPrompt />);
+
+    const prompt = screen.getByTestId('geo-permission-prompt');
+    expect(prompt).toHaveAttribute('data-permission-state', 'unsupported');
+    expect(prompt).toHaveTextContent(/Trình duyệt không hỗ trợ định vị GPS/i);
   });
 });
