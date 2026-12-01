@@ -18,11 +18,10 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export const LoginPage: React.FC = () => {
-  const { login } = useAuth();
+  const { login, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [serverError, setServerError] = useState<{ message: string; code?: string } | null>(null);
-  const [rememberMe, setRememberMe] = useState(false);
 
   const {
     register,
@@ -38,11 +37,13 @@ export const LoginPage: React.FC = () => {
   });
 
   const showDemoAccounts = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
+  const activeAlert = serverError ?? sessionNotice;
 
   const onSubmit = async (data: LoginFormData) => {
     setServerError(null);
+    clearSessionNotice();
     try {
-      await login(data.loginId, data.password, rememberMe);
+      await login(data.loginId, data.password, false);
       const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
       const from = fromState?.pathname
         ? `${fromState.pathname}${fromState.search ?? ''}${fromState.hash ?? ''}`
@@ -92,12 +93,15 @@ export const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          {serverError && (
+          {activeAlert && (
             <div className="mb-5">
               <ErrorBanner
-                message={serverError.message}
-                code={serverError.code}
-                onDismiss={() => setServerError(null)}
+                message={activeAlert.message}
+                code={activeAlert.code}
+                onDismiss={() => {
+                  setServerError(null);
+                  clearSessionNotice();
+                }}
               />
             </div>
           )}
@@ -130,17 +134,21 @@ export const LoginPage: React.FC = () => {
               {...register('password')}
             />
 
-            <div className="flex items-center justify-between pt-0.5">
-              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+            <div className="pt-0.5 space-y-1">
+              <label className="inline-flex items-center gap-2.5 cursor-not-allowed select-none opacity-70">
                 <input
                   type="checkbox"
                   name="rememberMe"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 rounded border-[#DCE5EE] accent-[#0789B7] focus:ring-2 focus:ring-[#0789B7]/30 cursor-pointer"
+                  checked={false}
+                  disabled
+                  aria-describedby="remember-me-note"
+                  className="w-4 h-4 rounded border-[#DCE5EE] accent-[#0789B7] cursor-not-allowed"
                 />
                 <span className="text-sm font-medium text-[#25435E]">Lưu đăng nhập</span>
               </label>
+              <p id="remember-me-note" className="text-xs text-[#73899B]">
+                Tạm khóa đến khi áp dụng Refresh Cookie (QE-30); phiên hiện tại lưu theo tab trình duyệt.
+              </p>
             </div>
 
             <div className="pt-1">

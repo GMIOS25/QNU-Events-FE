@@ -10,14 +10,24 @@ function LogoutButton() {
   return <button onClick={() => logout()}>Đăng xuất</button>;
 }
 
-function LoginAndImmediateFetchButton() {
+function LoginAndImmediateFetchButton({ remember = false }: { remember?: boolean }) {
   const { login } = useAuth();
   const handleClick = async () => {
-    await login('sv001', 'Demo@12345');
+    await login('sv001', 'Demo@12345', remember);
     // Ngay sau khi login() resolve, request kế tiếp phải gắn Bearer token đồng bộ (BUG-18)
     await apiClient('/api/v1/events');
   };
   return <button onClick={handleClick}>Đăng nhập ngay</button>;
+}
+
+function SessionNoticeViewer() {
+  const { sessionNotice, user } = useAuth();
+  return (
+    <div>
+      <span data-testid="user-state">{user ? user.loginId : 'ANONYMOUS'}</span>
+      {sessionNotice && <span data-testid="session-notice">{`${sessionNotice.code}:${sessionNotice.message}`}</span>}
+    </div>
+  );
 }
 
 describe('AuthProvider session cleanup & token sync', () => {
@@ -83,5 +93,72 @@ describe('AuthProvider session cleanup & token sync', () => {
     await waitFor(() => {
       expect(capturedAuthHeaders).toContain('Bearer fresh_jwt_token_123');
     });
+  });
+
+  it('stores token only in sessionStorage and keeps localStorage free of raw JWT even when remember=true', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/auth/login')) {
+        return new Response(
+          JSON.stringify({
+            accessToken: 'fresh_jwt_token_123',
+            expiresAt: '2026-11-25T00:00:00Z',
+            user: { id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify({ content: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <LoginAndImmediateFetchButton remember={true} />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập ngay' }));
+
+    await waitFor(() => {
+      expect(sessionStorage.getItem('qnu_events_access_token')).toBe('fresh_jwt_token_123');
+    });
+    expect(localStorage.getItem('qnu_events_access_token')).toBeNull();
+    expect(localStorage.getItem('qnu_events_user_info')).toBeNull();
+  });
+
+  it('propagates SESSION_EXPIRED notice when authenticated session fails with 401', async () => {
+    sessionStorage.setItem('qnu_events_access_token', 'stale_jwt_token');
+    sessionStorage.setItem(
+      'qnu_events_user_info',
+      JSON.stringify({ id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] })
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <SessionNoticeViewer />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('user-state')).toHaveTextContent('ANONYMOUS');
+    });
+    expect(screen.getByTestId('session-notice')).toHaveTextContent('SESSION_EXPIRED');
+    expect(sessionStorage.getItem('qnu_events_access_token')).toBeNull();
   });
 });
