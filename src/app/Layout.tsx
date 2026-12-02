@@ -22,6 +22,7 @@ const ROLE_LABELS: Record<string, string> = {
   STUDENT: 'Sinh viên',
   EVENT_OWNER: 'Ban tổ chức',
   CLASS_REPRESENTATIVE: 'Ban cán sự',
+  CVHT: 'Cố vấn học tập',
   SYSTEM_ADMIN: 'Quản trị hệ thống',
 };
 
@@ -29,16 +30,20 @@ interface SidebarContentProps {
   user: UserInfo | null;
   isOwner: boolean;
   isStudent: boolean;
+  isCvht: boolean;
   pathname: string;
   onNavigate?: () => void;
+  onLogoutAll: () => void;
 }
 
 const SidebarContent: React.FC<SidebarContentProps> = ({
   user,
   isOwner,
   isStudent,
+  isCvht,
   pathname,
   onNavigate,
+  onLogoutAll,
 }) => {
   const isEventsActive =
     pathname === '/' ||
@@ -68,7 +73,11 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[#0789B7] leading-snug">
-              {isOwner ? 'Không gian tổ chức sự kiện' : 'Không gian sinh viên'}
+              {isOwner
+                ? 'Không gian tổ chức sự kiện'
+                : isCvht
+                  ? 'Không gian cố vấn học tập'
+                  : 'Không gian sinh viên'}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
@@ -112,15 +121,30 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           </div>
         )}
       </nav>
+
+      <div className="pt-3 border-t border-[#DCE5EE]">
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            onLogoutAll();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#73899B] hover:bg-[#FFF2F0] hover:text-[#B64D40] transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Đăng xuất tất cả thiết bị</span>
+        </button>
+      </div>
     </div>
   );
 };
 
 export const Layout: React.FC = () => {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout, logoutAll, hasRole } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [logoutAllMode, setLogoutAllMode] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileDrawerPath, setMobileDrawerPath] = useState<string | null>(null);
@@ -128,6 +152,7 @@ export const Layout: React.FC = () => {
 
   const isOwner = hasRole('EVENT_OWNER');
   const isStudent = hasRole('STUDENT');
+  const isCvht = hasRole('CVHT');
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -143,11 +168,16 @@ export const Layout: React.FC = () => {
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      await logout();
+      if (logoutAllMode) {
+        await logoutAll();
+      } else {
+        await logout();
+      }
       navigate('/login', { replace: true });
     } finally {
       setIsLoggingOut(false);
       setShowLogoutConfirm(false);
+      setLogoutAllMode(false);
     }
   };
 
@@ -231,7 +261,10 @@ export const Layout: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowLogoutConfirm(true)}
+              onClick={() => {
+                setLogoutAllMode(false);
+                setShowLogoutConfirm(true);
+              }}
               icon={<LogOut className="w-4 h-4 text-[#73899B]" aria-hidden="true" />}
               title="Đăng xuất"
               className="!border-[#DCE5EE] !text-[#25435E] hover:!bg-[#F3F8FC] hover:!text-[#B64D40]"
@@ -250,7 +283,12 @@ export const Layout: React.FC = () => {
               user={user}
               isOwner={isOwner}
               isStudent={isStudent}
+              isCvht={isCvht}
               pathname={location.pathname}
+              onLogoutAll={() => {
+                setLogoutAllMode(true);
+                setShowLogoutConfirm(true);
+              }}
             />
           </aside>
         )}
@@ -279,8 +317,13 @@ export const Layout: React.FC = () => {
                 user={user}
                 isOwner={isOwner}
                 isStudent={isStudent}
+                isCvht={isCvht}
                 pathname={location.pathname}
                 onNavigate={() => setMobileDrawerPath(null)}
+                onLogoutAll={() => {
+                  setLogoutAllMode(true);
+                  setShowLogoutConfirm(true);
+                }}
               />
             </aside>
           </div>
@@ -347,13 +390,20 @@ export const Layout: React.FC = () => {
 
       <ConfirmDialog
         open={showLogoutConfirm}
-        title="Đăng xuất khỏi hệ thống"
-        description="Bạn có chắc chắn muốn đăng xuất? Phiên đăng nhập hiện tại sẽ bị thu hồi."
-        confirmLabel="Đăng xuất"
+        title={logoutAllMode ? 'Đăng xuất khỏi tất cả thiết bị' : 'Đăng xuất khỏi hệ thống'}
+        description={
+          logoutAllMode
+            ? 'Toàn bộ phiên đăng nhập trên mọi thiết bị sẽ bị thu hồi ngay lập tức.'
+            : 'Bạn có chắc chắn muốn đăng xuất? Phiên đăng nhập hiện tại sẽ bị thu hồi.'
+        }
+        confirmLabel={logoutAllMode ? 'Đăng xuất tất cả' : 'Đăng xuất'}
         variant="danger"
         loading={isLoggingOut}
         onConfirm={handleLogout}
-        onCancel={() => setShowLogoutConfirm(false)}
+        onCancel={() => {
+          setShowLogoutConfirm(false);
+          setLogoutAllMode(false);
+        }}
       />
     </div>
   );

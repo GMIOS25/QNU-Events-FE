@@ -15,6 +15,7 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
   });
 
   afterEach(() => {
+    document.cookie = 'XSRF-TOKEN=; max-age=0; path=/';
     vi.unstubAllEnvs();
   });
 
@@ -109,5 +110,55 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
       'https://api.example.com/api/v1/events',
       '/api/v1/events',
     ]);
+  });
+
+  it('sends credentials: include and performs single-flight refresh with X-XSRF-TOKEN on 401 before retrying once', async () => {
+    let currentToken = 'expired-token';
+    setTokenProvider(() => currentToken);
+    document.cookie = 'XSRF-TOKEN=csrf-secret-123; path=/';
+
+    const calls: Array<{ url: string; credentials?: RequestCredentials; xsrf?: string | null; auth?: string | null }> = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        credentials: init?.credentials,
+        xsrf: headers.get('X-XSRF-TOKEN'),
+        auth: headers.get('Authorization'),
+      });
+
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        currentToken = 'fresh-rotated-token';
+        return new Response(
+          JSON.stringify({
+            accessToken: currentToken,
+            expiresAt: '2026-12-03T00:00:00Z',
+            user: { id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (headers.get('Authorization') === 'Bearer expired-token') {
+        return new Response(
+          JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const data = await apiClient<{ ok: boolean }>('/api/v1/events');
+    expect(data.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(calls[0].credentials).toBe('include');
+    expect(calls[1].url).toBe('/api/v1/auth/refresh');
+    expect(calls[1].xsrf).toBe('csrf-secret-123');
+    expect(calls[2].auth).toBe('Bearer fresh-rotated-token');
   });
 });

@@ -75,8 +75,8 @@ test.describe('Authentication & Access Control', () => {
     });
 
     await page.goto('/events/new');
-    // Should be redirected to /events because STUDENT doesn't have EVENT_OWNER role
-    await expect(page).toHaveURL(/.*events$/);
+    // Should be redirected to /unauthorized because STUDENT doesn't have EVENT_OWNER role
+    await expect(page).toHaveURL(/.*unauthorized$/);
   });
 
   test('student can navigate to history page and view items', async ({ page }) => {

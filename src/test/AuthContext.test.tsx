@@ -1,7 +1,8 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider, useAuth } from '../features/auth/AuthContext';
+import { AuthProvider, RequireRole, useAuth } from '../features/auth/AuthContext';
 import { apiClient } from '../api/client';
 
 function LogoutButton() {
@@ -160,5 +161,101 @@ describe('AuthProvider session cleanup & token sync', () => {
     });
     expect(screen.getByTestId('session-notice')).toHaveTextContent('SESSION_EXPIRED');
     expect(sessionStorage.getItem('qnu_events_access_token')).toBeNull();
+  });
+
+  it('forwards rememberMe in login payload and supports logoutAll across devices', async () => {
+    let loginPayload: Record<string, unknown> | null = null;
+    let calledLogoutAll = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/auth/login')) {
+        loginPayload = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(
+          JSON.stringify({
+            accessToken: 'jwt-remember-me',
+            expiresAt: '2026-12-03T00:00:00Z',
+            user: { id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/v1/auth/logout-all')) {
+        calledLogoutAll = true;
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ content: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    function AuthActions() {
+      const { login, logoutAll, user } = useAuth();
+      return (
+        <div>
+          <span data-testid="auth-user">{user ? user.loginId : 'NONE'}</span>
+          <button onClick={() => login('sv001', 'Demo@12345', true)}>Login Remember</button>
+          <button onClick={() => logoutAll()}>Logout All</button>
+        </div>
+      );
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthActions />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Login Remember' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-user')).toHaveTextContent('sv001');
+    });
+    expect(loginPayload).toEqual({ loginId: 'sv001', password: 'Demo@12345', rememberMe: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Logout All' }));
+    await waitFor(() => {
+      expect(calledLogoutAll).toBe(true);
+      expect(screen.getByTestId('auth-user')).toHaveTextContent('NONE');
+    });
+  });
+
+  it('redirects authenticated user lacking required role to /unauthorized', async () => {
+    sessionStorage.setItem('qnu_events_access_token', 'valid_token');
+    sessionStorage.setItem(
+      'qnu_events_user_info',
+      JSON.stringify({ id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] })
+    );
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/events/new']}>
+          <AuthProvider>
+            <Routes>
+              <Route
+                path="/events/new"
+                element={
+                  <RequireRole roles={['EVENT_OWNER']}>
+                    <div>Secret Owner Page</div>
+                  </RequireRole>
+                }
+              />
+              <Route path="/unauthorized" element={<div data-testid="unauth-page">403</div>} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByTestId('unauth-page')).toHaveTextContent('403');
   });
 });
