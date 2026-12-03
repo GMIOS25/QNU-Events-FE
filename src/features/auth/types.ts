@@ -1,4 +1,4 @@
-export type UserRole = 'STUDENT' | 'EVENT_OWNER' | 'SYSTEM_ADMIN' | 'CLASS_REPRESENTATIVE';
+export type UserRole = 'STUDENT' | 'EVENT_OWNER' | 'SYSTEM_ADMIN' | 'CLASS_REPRESENTATIVE' | 'CVHT';
 
 export interface UserInfo {
   id: string;
@@ -7,6 +7,13 @@ export interface UserInfo {
   studentCode?: string;
   roles: UserRole[];
   classId?: string;
+  mustChangePassword?: boolean;
+}
+
+export interface LoginRequest {
+  loginId: string;
+  password: string;
+  rememberMe?: boolean;
 }
 
 export interface LoginResponse {

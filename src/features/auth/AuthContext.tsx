@@ -2,7 +2,14 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UserInfo, UserRole, LoginResponse } from './types';
-import { apiClient, setTokenProvider, setOnUnauthorizedHandler } from '../../api/client';
+import {
+  apiClient,
+  getCookie,
+  refreshAuthSession,
+  setTokenProvider,
+  setOnUnauthorizedHandler,
+  setOnTokenRefreshedHandler,
+} from '../../api/client';
 
 const TOKEN_KEY = 'qnu_events_access_token';
 const USER_KEY = 'qnu_events_user_info';
@@ -68,6 +75,7 @@ interface AuthContextType {
   clearSessionNotice: () => void;
   login: (loginId: string, password: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
   hasRole: (role: UserRole) => boolean;
   hasAnyRole: (roles: UserRole[]) => boolean;
 }
@@ -107,20 +115,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     queryClient.clear();
   }, [queryClient]);
 
+  const applyLoginResponse = useCallback(
+    (res: LoginResponse) => {
+      // Cập nhật tokenProvider đồng bộ TRƯỚC khi navigate để tránh race condition 401 (BUG-18).
+      tokenRef.current = res.accessToken;
+      setTokenProvider(() => tokenRef.current);
+      skipNextMeCheckRef.current = true;
+
+      setToken(res.accessToken);
+      setUser(res.user);
+      setIsLoading(false);
+
+      clearLegacyLocalStorageTokens();
+      sessionStorage.setItem(TOKEN_KEY, res.accessToken);
+      sessionStorage.setItem(USER_KEY, JSON.stringify(res.user));
+    },
+    []
+  );
+
   useEffect(() => {
     tokenRef.current = token;
     setTokenProvider(() => tokenRef.current);
+    setOnTokenRefreshedHandler((res) => {
+      applyLoginResponse(res);
+    });
     setOnUnauthorizedHandler((reasonCode) => {
       if (tokenRef.current) {
         setSessionNotice(mapUnauthorizedNotice(reasonCode));
       }
       clearSession();
     });
-  }, [token, clearSession]);
+    return () => {
+      setOnTokenRefreshedHandler(null);
+    };
+  }, [token, clearSession, applyLoginResponse]);
 
   useEffect(() => {
     async function loadUser() {
       if (!token) {
+        if (getCookie('XSRF-TOKEN')) {
+          const refreshed = await refreshAuthSession();
+          if (refreshed?.accessToken) {
+            applyLoginResponse(refreshed);
+            return;
+          }
+        }
         setIsLoading(false);
         return;
       }
@@ -143,31 +182,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     loadUser();
-  }, [token, clearSession]);
+  }, [token, clearSession, applyLoginResponse]);
 
-  const login = async (loginId: string, password: string, _remember = false) => {
-    void _remember;
+  const login = async (loginId: string, password: string, remember = false) => {
     setSessionNotice(null);
     const res = await apiClient<LoginResponse>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ loginId, password }),
+      body: JSON.stringify({ loginId, password, rememberMe: remember }),
     });
-
-    // Cập nhật tokenProvider đồng bộ TRƯỚC khi navigate để tránh race condition 401 (BUG-18).
-    tokenRef.current = res.accessToken;
-    setTokenProvider(() => tokenRef.current);
-    skipNextMeCheckRef.current = true;
 
     // Phiên mới không được dùng lại cache của phiên cũ (kể cả khi phiên cũ hết hạn mà chưa logout).
     queryClient.clear();
-    setToken(res.accessToken);
-    setUser(res.user);
-    setIsLoading(false);
-
-    // Chưa lưu raw JWT vào localStorage khi chưa có Refresh Cookie HttpOnly (QE-30).
-    clearLegacyLocalStorageTokens();
-    sessionStorage.setItem(TOKEN_KEY, res.accessToken);
-    sessionStorage.setItem(USER_KEY, JSON.stringify(res.user));
+    applyLoginResponse(res);
   };
 
   const logout = async () => {
@@ -178,6 +204,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch {
       // Ignore network errors on logout
+    } finally {
+      clearSession();
+    }
+  };
+
+  const logoutAll = async () => {
+    setSessionNotice(null);
+    try {
+      if (token) {
+        await apiClient('/api/v1/auth/logout-all', { method: 'POST' });
+      }
+    } catch {
+      // Ignore network errors on logout-all
     } finally {
       clearSession();
     }
@@ -201,6 +240,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearSessionNotice,
         login,
         logout,
+        logoutAll,
         hasRole,
         hasAnyRole,
       }}
@@ -233,7 +273,7 @@ export const RequireRole: React.FC<RequireRoleProps> = ({ roles, children }) => 
       if (!user) {
         navigate('/login', { replace: true, state: { from: location } });
       } else if (roles && roles.length > 0 && !hasAnyRole(roles)) {
-        navigate('/events', { replace: true });
+        navigate('/unauthorized', { replace: true });
       }
     }
   }, [user, isLoading, roles, hasAnyRole, navigate, location]);

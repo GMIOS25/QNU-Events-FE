@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { Layout } from './Layout';
 import { RequireRole } from '../features/auth/AuthContext';
 import { LoginPage } from '../features/auth/LoginPage';
+import { UnauthorizedPage } from '../features/auth/UnauthorizedPage';
 import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
@@ -56,6 +57,10 @@ export const router = createBrowserRouter([
             <HistoryPage />
           </RequireRole>
         ),
+      },
+      {
+        path: 'unauthorized',
+        element: <UnauthorizedPage />,
       },
     ],
   },
