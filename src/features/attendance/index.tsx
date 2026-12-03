@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiErrorException } from '../../api/client';
 import { checkInQr, checkInGps, fetchMyAttendance } from '../../api/events';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -33,19 +34,21 @@ export interface AttendanceSlotProps {
   onCheckedIn?: () => void;
 }
 
+interface GpsSubmission {
+  payload: GpsCheckInRequest;
+  idempotencyKey: string;
+}
+
 export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, onCheckedIn }) => {
   const queryClient = useQueryClient();
   const isGpsMethod = event?.attendanceMethod === 'GPS';
   const [manualToken, setManualToken] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [checkInError, setCheckInError] = useState<string | GeolocationAcquisitionError | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [geoPermissionOverride, setGeoPermissionOverride] = useState<GeoPermissionState | null>(null);
   const [lastPosition, setLastPosition] = useState<GpsCheckInRequest | null>(null);
-  const [pendingGpsSubmission, setPendingGpsSubmission] = useState<{
-    payload: GpsCheckInRequest;
-    idempotencyKey: string;
-  } | null>(null);
+  const [pendingGpsSubmission, setPendingGpsSubmission] = useState<GpsSubmission | null>(null);
   const [acceptedDistanceInfo, setAcceptedDistanceInfo] = useState<{
     distanceMeters: number;
     allowedRadiusMeters: number;
@@ -55,6 +58,22 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [localMaxAttempts, setLocalMaxAttempts] = useState<number | null>(null);
   const [localCanRetry, setLocalCanRetry] = useState<boolean | null>(null);
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
+  const isMountedRef = useRef(false);
+  const gpsInFlightRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const handleGeoPermissionChange = useCallback(() => {
+    setGeoPermissionOverride(null);
+    setCheckInError((error) => (
+      error instanceof GeolocationAcquisitionError && error.code === 1 ? null : error
+    ));
+  }, []);
 
   // Khôi phục trạng thái đã điểm danh & số lần thử từ server khi tải lại trang (F5) (BUG-09 / QE-98)
   const { data: myAttendance } = useQuery({
@@ -78,14 +97,13 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     event?.allowedRadiusMeters != null ||
     (event?.gpsLat != null && event?.gpsLng != null);
 
-  const handleCheckInError = (err: any) => {
-    const apiError = err?.apiError;
-    const code = apiError?.code || err?.message;
+  const handleCheckInError = (err: unknown) => {
+    const apiError = err instanceof ApiErrorException ? err.apiError : undefined;
+    const code = apiError?.code ?? (err instanceof Error ? err.message : undefined);
     let msg = apiError?.message || 'Điểm danh không thành công.';
 
-    let details: AttendanceErrorDetails | undefined;
-    if (apiError?.details) {
-      details = apiError.details as AttendanceErrorDetails;
+    const details: AttendanceErrorDetails | undefined = apiError?.details;
+    if (details) {
       if (typeof details.attemptCount === 'number') {
         setLocalAttemptCount(details.attemptCount);
       }
@@ -124,6 +142,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
         : `Vị trí hiện tại của bạn nằm ngoài bán kính điểm danh (${targetRadius} m).${remainingText}`;
     } else if (code === 'GPS_NOT_CONFIGURED') {
       msg = 'Sự kiện chưa được cấu hình tọa độ điểm danh GPS. Vui lòng liên hệ Ban tổ chức.';
+    } else if (isGpsMethod && code === 'VALIDATION_FAILED') {
+      msg = details?.reason === 'IDEMPOTENCY_PAYLOAD_MISMATCH'
+        ? 'Yêu cầu trước có dữ liệu vị trí khác. Vui lòng lấy lại vị trí để gửi yêu cầu điểm danh mới.'
+        : 'Vị trí GPS gửi lên không hợp lệ. Vui lòng lấy lại vị trí và thử lại.';
     } else if (code === 'QR_EXPIRED') {
       msg = `Mã QR đã hết hạn (xoay vòng ${event?.qrRotationSeconds ?? 10} giây). Vui lòng quét lại mã đang hiển thị.`;
     } else if (code === 'QR_BAD_SIGNATURE' || code === 'QR_MALFORMED') {
@@ -139,13 +161,13 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     }
 
     queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
-    setErrorMessage(msg);
+    setCheckInError(msg);
   };
 
   const checkInMutation = useMutation({
     mutationFn: (token: string) => checkInQr(eventId, token.trim()),
     onSuccess: (data) => {
-      setErrorMessage(null);
+      setCheckInError(null);
       setLocalAcceptedAt(data.acceptedAt);
       setIsScannerOpen(false);
       queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
@@ -157,66 +179,75 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   });
 
   const gpsCheckInMutation = useMutation({
-    mutationFn: ({
-      payload,
-      idempotencyKey,
-    }: {
-      payload: GpsCheckInRequest;
-      idempotencyKey: string;
-    }) => checkInGps(eventId, payload, idempotencyKey),
+    mutationFn: ({ payload, idempotencyKey }: GpsSubmission) => {
+      if (!isMountedRef.current) throw new Error('Attendance view was closed.');
+      return checkInGps(eventId, payload, idempotencyKey);
+    },
     onSuccess: (data) => {
-      setErrorMessage(null);
+      queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['history'] });
+      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+      if (!isMountedRef.current) return;
+      setCheckInError(null);
       setPendingGpsSubmission(null);
       setLocalAcceptedAt(data.acceptedAt);
       setAcceptedDistanceInfo({
         distanceMeters: data.distanceMeters,
         allowedRadiusMeters: data.allowedRadiusMeters,
       });
-      queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['history'] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
       if (onCheckedIn) onCheckedIn();
     },
-    onError: (err: any, variables) => {
-      const hasServerResponse = Boolean(err?.apiError);
-      if (!hasServerResponse) {
-        // Giữ nguyên payload và Idempotency-Key khi mất kết nối/chưa nhận được phản hồi
-        // để sinh viên thử lại không bị tính thêm lượt (QE-55 P2).
-        setPendingGpsSubmission(variables);
-        setErrorMessage(
-          'Mất kết nối mạng khi gửi điểm danh GPS. Bấm "Gửi lại yêu cầu trước" để tiếp tục với cùng mã giao dịch mà không bị tính thêm lượt, hoặc bấm "Lấy vị trí mới".'
-        );
+    onError: (err: unknown, submission) => {
+      if (!isMountedRef.current) return;
+      const status = err instanceof ApiErrorException ? err.status : undefined;
+      if (status !== undefined && status >= 400 && status < 500) {
+        setPendingGpsSubmission(null);
+        handleCheckInError(err);
         return;
       }
-      setPendingGpsSubmission(null);
-      handleCheckInError(err);
+      setPendingGpsSubmission(submission);
+      const message = status === undefined
+        ? 'Mất kết nối mạng khi gửi điểm danh GPS.'
+        : 'Máy chủ chưa xác nhận yêu cầu điểm danh GPS.';
+      setCheckInError(`${message} Bấm “Gửi lại yêu cầu trước” để gửi lại vị trí đã lấy.`);
+    },
+    onSettled: () => {
+      gpsInFlightRef.current = false;
     },
   });
 
   const handleGpsCheckIn = async () => {
-    if (isActionDisabled || !isGpsConfigured) return;
-    setErrorMessage(null);
-    setPendingGpsSubmission(null);
+    if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured) return;
+    gpsInFlightRef.current = true;
+    setCheckInError(null);
     setIsLocating(true);
+    let coords: GpsCheckInRequest;
     try {
-      const coords = await requestCurrentGpsPosition();
-      const idempotencyKey = createIdempotencyKey();
-      setGeoPermissionOverride('granted');
-      setLastPosition(coords);
-      setIsLocating(false);
-      gpsCheckInMutation.mutate({ payload: coords, idempotencyKey });
+      coords = await requestCurrentGpsPosition();
     } catch (err: unknown) {
+      gpsInFlightRef.current = false;
+      if (!isMountedRef.current) return;
       setIsLocating(false);
       if (err instanceof GeolocationAcquisitionError && err.code === 1) {
         setGeoPermissionOverride('denied');
       }
-      setErrorMessage(err instanceof Error ? err.message : 'Không thể lấy vị trí GPS từ thiết bị.');
+      setCheckInError(err instanceof GeolocationAcquisitionError
+        ? err
+        : 'Không thể lấy vị trí GPS từ thiết bị.');
+      return;
     }
+    if (!isMountedRef.current) return;
+    setGeoPermissionOverride('granted');
+    setLastPosition(coords);
+    setPendingGpsSubmission(null);
+    setIsLocating(false);
+    gpsCheckInMutation.mutate({ payload: coords, idempotencyKey: createIdempotencyKey() });
   };
 
   const handleRetryPendingGpsCheckIn = () => {
-    if (isActionDisabled || !isGpsConfigured || !pendingGpsSubmission) return;
-    setErrorMessage(null);
+    if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured || !pendingGpsSubmission) return;
+    gpsInFlightRef.current = true;
+    setCheckInError(null);
     gpsCheckInMutation.mutate(pendingGpsSubmission);
   };
 
@@ -256,6 +287,9 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const isAttendanceOpen = event?.attendanceOpen ?? false;
   const isPending = checkInMutation.isPending || gpsCheckInMutation.isPending || isLocating;
   const isActionDisabled = isPending || isLimitReached || !isAttendanceOpen;
+  const errorMessage = checkInError instanceof GeolocationAcquisitionError
+    ? checkInError.message
+    : checkInError;
 
   return (
     <div className="bg-slate-50 rounded-xl border border-slate-200 p-5">
@@ -314,7 +348,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
       {errorMessage && (
         <div className="mb-4">
-          <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
+          <ErrorBanner message={errorMessage} onDismiss={() => setCheckInError(null)} />
         </div>
       )}
 
@@ -369,7 +403,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
           {isGpsMethod ? (
             <div className="space-y-3" data-testid="gps-attendance-panel">
               {!isLimitReached && isAttendanceOpen && isGpsConfigured && (
-                <GeoPermissionPrompt forcedState={geoPermissionOverride} />
+                <GeoPermissionPrompt
+                  forcedState={geoPermissionOverride}
+                  onPermissionChange={handleGeoPermissionChange}
+                />
               )}
 
               {isGpsConfigured && (

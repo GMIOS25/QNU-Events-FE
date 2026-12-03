@@ -1,11 +1,21 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { ApiErrorException } from '../api/client';
 import * as eventsApi from '../api/events';
 import type { EventDetail, OrgClass } from '../features/events/types';
+
+const geolocationDescriptor = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+
+afterEach(() => {
+  if (geolocationDescriptor) {
+    Object.defineProperty(navigator, 'geolocation', geolocationDescriptor);
+  } else {
+    Reflect.deleteProperty(navigator, 'geolocation');
+  }
+});
 
 vi.mock('../api/events', () => ({
   fetchEvent: vi.fn(),

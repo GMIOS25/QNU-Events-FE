@@ -160,6 +160,7 @@ export interface MyAttendanceResponse {
 }
 
 export interface AttendanceErrorDetails {
+  reason?: string;
   method?: string;
   attemptCount?: number;
   maxAttempts?: number;

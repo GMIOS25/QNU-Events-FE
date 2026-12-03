@@ -1,5 +1,5 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AttendanceSlot } from '../features/attendance';
 import { GeoPermissionPrompt } from '../features/attendance/GeoPermissionPrompt';
@@ -11,6 +11,21 @@ import {
 import * as eventsApi from '../api/events';
 import { ApiErrorException } from '../api/client';
 import type { EventDetail } from '../features/events/types';
+
+const navigatorDescriptors = {
+  geolocation: Object.getOwnPropertyDescriptor(navigator, 'geolocation'),
+  permissions: Object.getOwnPropertyDescriptor(navigator, 'permissions'),
+};
+
+afterEach(() => {
+  for (const [property, descriptor] of Object.entries(navigatorDescriptors)) {
+    if (descriptor) {
+      Object.defineProperty(navigator, property, descriptor);
+    } else {
+      Reflect.deleteProperty(navigator, property);
+    }
+  }
+});
 
 vi.mock('html5-qrcode', () => {
   return {
@@ -64,22 +79,26 @@ function renderWithProviders(ui: React.ReactElement) {
   );
 }
 
+function createPosition(latitude: number, longitude: number, accuracy: number): GeolocationPosition {
+  return {
+    coords: {
+      latitude,
+      longitude,
+      accuracy,
+      altitude: null,
+      altitudeAccuracy: null,
+      heading: null,
+      speed: null,
+      toJSON: () => ({}),
+    },
+    timestamp: Date.now(),
+    toJSON: () => ({}),
+  };
+}
+
 function mockGeolocationSuccess(latitude: number, longitude: number, accuracy: number) {
   const getCurrentPosition = vi.fn((success: PositionCallback) => {
-    success({
-      coords: {
-        latitude,
-        longitude,
-        accuracy,
-        altitude: null,
-        altitudeAccuracy: null,
-        heading: null,
-        speed: null,
-        toJSON: () => ({}),
-      },
-      timestamp: Date.now(),
-      toJSON: () => ({}),
-    } as GeolocationPosition);
+    success(createPosition(latitude, longitude, accuracy));
   });
 
   Object.defineProperty(navigator, 'geolocation', {
@@ -109,6 +128,15 @@ function mockGeolocationError(code: number, message = 'Geolocation error') {
   });
 
   return getCurrentPosition;
+}
+
+function mockPermissionStatus(state: PermissionState) {
+  const status = Object.assign(new EventTarget(), { state, onchange: null });
+  Object.defineProperty(navigator, 'permissions', {
+    value: { query: vi.fn().mockResolvedValue(status) },
+    configurable: true,
+  });
+  return status;
 }
 
 describe('GPS Attendance Utilities (QE-55)', () => {
@@ -207,6 +235,51 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(onCheckedIn).toHaveBeenCalledTimes(1);
   });
 
+  it('chỉ lấy vị trí và gửi một yêu cầu khi bấm hai lần trong cùng lượt cập nhật', async () => {
+    const geoSpy = mockGeolocationSuccess(13.759, 109.2183, 12.5);
+    const checkInGpsSpy = vi.spyOn(eventsApi, 'checkInGps').mockResolvedValue({
+      status: 'ACCEPTED',
+      acceptedAt: '2026-11-28T08:05:00Z',
+      distanceMeters: 11.12,
+      allowedRadiusMeters: 60,
+    });
+    renderWithProviders(<AttendanceSlot eventId={mockGpsEvent.id} event={mockGpsEvent} />);
+
+    const button = screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i });
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    expect(await screen.findByText(/Điểm danh thành công!/i)).toBeInTheDocument();
+    expect(geoSpy).toHaveBeenCalledTimes(1);
+    expect(checkInGpsSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('không gửi điểm danh nếu tọa độ được trả về sau khi rời trang', async () => {
+    const geoSpy = mockGeolocationSuccess(13.759, 109.2183, 12.5);
+    geoSpy.mockImplementationOnce(() => undefined);
+    const checkInGpsSpy = vi.spyOn(eventsApi, 'checkInGps').mockResolvedValue({
+      status: 'ACCEPTED',
+      acceptedAt: '2026-11-28T08:05:00Z',
+      distanceMeters: 11.12,
+      allowedRadiusMeters: 60,
+    });
+    const { unmount } = renderWithProviders(
+      <AttendanceSlot eventId={mockGpsEvent.id} event={mockGpsEvent} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i }));
+    expect(geoSpy).toHaveBeenCalledTimes(1);
+    const [onPosition] = geoSpy.mock.calls[0];
+    unmount();
+
+    await act(async () => {
+      onPosition(createPosition(13.759, 109.2183, 12.5));
+    });
+
+    expect(checkInGpsSpy).not.toHaveBeenCalled();
+  });
+
   it('3. Điểm danh ngoài biên 60.04m -> báo 422 GPS_OUT_OF_RANGE hiển thị đúng 60.04 m và cập nhật 1/3', async () => {
     mockGeolocationSuccess(13.75944, 109.2183, 10.0);
     vi.spyOn(eventsApi, 'checkInGps').mockRejectedValueOnce(
@@ -281,6 +354,23 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(screen.getByTestId('geo-permission-prompt')).toHaveAttribute('data-permission-state', 'denied');
     expect(checkInGpsSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId('attempt-counter-badge')).toHaveTextContent('Lượt gửi xác nhận: 0/3');
+  });
+
+  it('xóa trạng thái chặn cũ khi sinh viên cấp lại quyền vị trí trong trình duyệt', async () => {
+    mockGeolocationError(1);
+    const permission = mockPermissionStatus('denied');
+    renderWithProviders(<AttendanceSlot eventId={mockGpsEvent.id} event={mockGpsEvent} />);
+    expect(await screen.findByTestId('geo-permission-prompt')).toHaveAttribute('data-permission-state', 'denied');
+    fireEvent.click(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/từ chối quyền truy cập vị trí/i);
+
+    act(() => {
+      permission.state = 'granted';
+      permission.dispatchEvent(new Event('change'));
+    });
+
+    expect(screen.queryByTestId('geo-permission-prompt')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('6. Sai số GPS cao (> 100m) vẫn gửi lên server và KHÔNG làm lộ ngưỡng chống gian lận hay thông báo hậu kiểm (A-QE55-02 / BR-ATT-07)', async () => {
@@ -418,12 +508,19 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(screen.queryByTestId('attempt-counter-badge')).not.toBeInTheDocument();
   });
 
-  it('12. [P2] Khi mất kết nối mạng (không có phản hồi server), bấm "Gửi lại yêu cầu trước" giữ nguyên payload và Idempotency-Key cũ mà không gọi lại GPS', async () => {
+  it.each([
+    { failure: 'mất kết nối', error: new TypeError('Failed to fetch'), message: /Mất kết nối mạng/i },
+    ...[502, 503, 504].map((status) => ({
+      failure: `HTTP ${status}`,
+      error: new ApiErrorException(status, { code: 'UNKNOWN_ERROR', message: 'Server error' }),
+      message: /Máy chủ chưa xác nhận/i,
+    })),
+  ])('12. Lỗi $failure giữ payload và Idempotency-Key khi gửi lại', async ({ error, message }) => {
     const geoSpy = mockGeolocationSuccess(13.75944, 109.2183, 10.0);
     const checkInGpsSpy = vi
       .spyOn(eventsApi, 'checkInGps')
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce({
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue({
         status: 'ACCEPTED',
         acceptedAt: '2026-11-28T08:06:00Z',
         distanceMeters: 12.0,
@@ -435,7 +532,7 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i }));
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Mất kết nối mạng khi gửi điểm danh GPS/i);
+    expect(alert).toHaveTextContent(message);
     expect(geoSpy).toHaveBeenCalledTimes(1);
     expect(checkInGpsSpy).toHaveBeenCalledTimes(1);
 
@@ -443,7 +540,10 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(retryBtn).toBeEnabled();
     expect(screen.getByRole('button', { name: /Lấy vị trí mới/i })).toBeEnabled();
 
-    fireEvent.click(retryBtn);
+    act(() => {
+      retryBtn.click();
+      retryBtn.click();
+    });
 
     await waitFor(() => {
       expect(screen.getByText(/Điểm danh thành công!/i)).toBeInTheDocument();
@@ -456,6 +556,26 @@ describe('AttendanceSlot GPS Mode (QE-55)', () => {
     expect(secondEventId).toBe(firstEventId);
     expect(secondPayload).toEqual(firstPayload);
     expect(secondKey).toBe(firstKey);
+  });
+
+  it.each([
+    { reason: 'INVALID_COORDINATES', message: /Vị trí GPS gửi lên không hợp lệ/i },
+    { reason: 'IDEMPOTENCY_PAYLOAD_MISMATCH', message: /Yêu cầu trước có dữ liệu vị trí khác/i },
+  ])('hướng dẫn lấy lại GPS khi server trả VALIDATION_FAILED với $reason', async ({ reason, message }) => {
+    mockGeolocationSuccess(13.759, 109.2183, 12.5);
+    vi.spyOn(eventsApi, 'checkInGps').mockRejectedValue(
+      new ApiErrorException(400, {
+        code: 'VALIDATION_FAILED',
+        message: 'Server error',
+        details: { reason },
+      })
+    );
+    renderWithProviders(<AttendanceSlot eventId={mockGpsEvent.id} event={mockGpsEvent} />);
+    fireEvent.click(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: /Gửi lại yêu cầu trước/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lấy vị trí & Điểm danh GPS/i })).toBeEnabled();
   });
 
   it('13. [P2] Bấm "Lấy vị trí mới" hoặc bắt đầu lượt mới sau phản hồi 422 từ server sẽ tạo Idempotency-Key mới', async () => {
@@ -522,27 +642,20 @@ describe('GeoPermissionPrompt Component (QE-141)', () => {
   });
 
   it('hiển thị hướng dẫn cấp quyền khi trạng thái là prompt', async () => {
-    Object.defineProperty(navigator, 'permissions', {
-      value: {
-        query: vi.fn().mockResolvedValue({ state: 'prompt', onchange: null }),
-      },
-      configurable: true,
-    });
+    mockPermissionStatus('prompt');
 
     render(<GeoPermissionPrompt />);
 
     const prompt = await screen.findByTestId('geo-permission-prompt');
     expect(prompt).toHaveAttribute('data-permission-state', 'prompt');
+    expect(prompt).toHaveAttribute('role', 'status');
+    expect(prompt).toHaveAttribute('aria-live', 'polite');
+    expect(prompt.querySelectorAll('svg:not([aria-hidden="true"])')).toHaveLength(0);
     expect(prompt).toHaveTextContent(/Cần cấp quyền truy cập vị trí để điểm danh GPS/i);
   });
 
   it('hiển thị hướng dẫn mở lại quyền khi trạng thái là denied', async () => {
-    Object.defineProperty(navigator, 'permissions', {
-      value: {
-        query: vi.fn().mockResolvedValue({ state: 'denied', onchange: null }),
-      },
-      configurable: true,
-    });
+    mockPermissionStatus('denied');
 
     render(<GeoPermissionPrompt />);
 
@@ -552,18 +665,38 @@ describe('GeoPermissionPrompt Component (QE-141)', () => {
   });
 
   it('ẩn prompt khi trình duyệt đã cấp quyền (granted)', async () => {
-    Object.defineProperty(navigator, 'permissions', {
-      value: {
-        query: vi.fn().mockResolvedValue({ state: 'granted', onchange: null }),
-      },
-      configurable: true,
-    });
+    mockPermissionStatus('granted');
 
     render(<GeoPermissionPrompt />);
 
     await waitFor(() => {
       expect(screen.queryByTestId('geo-permission-prompt')).not.toBeInTheDocument();
     });
+  });
+
+  it('gỡ listener khi unmount để sự kiện quyền không gọi callback cũ', async () => {
+    const permission = mockPermissionStatus('denied');
+    const add = vi.spyOn(permission, 'addEventListener');
+    const remove = vi.spyOn(permission, 'removeEventListener');
+    const onPermissionChange = vi.fn();
+    const { unmount } = render(<GeoPermissionPrompt onPermissionChange={onPermissionChange} />);
+    await screen.findByTestId('geo-permission-prompt');
+    expect(add).toHaveBeenCalledWith('change', expect.any(Function));
+    const [, listener] = add.mock.calls[0];
+
+    unmount();
+    permission.state = 'granted';
+    permission.dispatchEvent(new Event('change'));
+
+    expect(remove).toHaveBeenCalledWith('change', listener);
+    expect(onPermissionChange).not.toHaveBeenCalled();
+  });
+
+  it('hiển thị hướng dẫn cấp quyền khi chỉ có Geolocation API', () => {
+    Object.defineProperty(navigator, 'permissions', { value: undefined, configurable: true });
+    render(<GeoPermissionPrompt />);
+
+    expect(screen.getByTestId('geo-permission-prompt')).toHaveAttribute('data-permission-state', 'prompt');
   });
 
   it('hiển thị cảnh báo khi trình duyệt không hỗ trợ Geolocation', () => {
