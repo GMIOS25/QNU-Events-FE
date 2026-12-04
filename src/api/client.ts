@@ -158,8 +158,9 @@ export async function apiClient<T>(
 ): Promise<T> {
   const { idempotencyKey, headers: customHeaders, _retriedAfterRefresh, ...restOptions } = options;
 
+  const isFormData = typeof FormData !== 'undefined' && restOptions.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(customHeaders as Record<string, string>),
   };
 

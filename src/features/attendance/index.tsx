@@ -15,6 +15,10 @@ import {
   ShieldAlert,
   MapPin,
   LocateFixed,
+  ImagePlus,
+  Hourglass,
+  XCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { formatDateTime } from '../../lib/time';
@@ -27,6 +31,7 @@ import {
   requestCurrentGpsPosition,
 } from './gpsUtils';
 import { GeoPermissionPrompt, type GeoPermissionState } from './GeoPermissionPrompt';
+import { ImageUploader } from '../evidence/ImageUploader';
 
 export interface AttendanceSlotProps {
   eventId: string;
@@ -39,9 +44,17 @@ interface GpsSubmission {
   idempotencyKey: string;
 }
 
+interface QrSubmission {
+  token: string;
+  idempotencyKey: string;
+}
+
+const DEFAULT_EVIDENCE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, onCheckedIn }) => {
   const queryClient = useQueryClient();
   const isGpsMethod = event?.attendanceMethod === 'GPS';
+  const isEvidenceMethod = event?.attendanceMethod === 'EVIDENCE';
   const [manualToken, setManualToken] = useState('');
   const [checkInError, setCheckInError] = useState<string | GeolocationAcquisitionError | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -49,6 +62,13 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [geoPermissionOverride, setGeoPermissionOverride] = useState<GeoPermissionState | null>(null);
   const [lastPosition, setLastPosition] = useState<GpsCheckInRequest | null>(null);
   const [pendingGpsSubmission, setPendingGpsSubmission] = useState<GpsSubmission | null>(null);
+  const [pendingQrSubmission, setPendingQrSubmission] = useState<QrSubmission | null>(null);
+  const [showFallbackEvidence, setShowFallbackEvidence] = useState(false);
+  const [localPendingEvidence, setLocalPendingEvidence] = useState<{
+    evidenceId: string;
+    submittedAt: string;
+    atQueryUpdatedAt: number;
+  } | null>(null);
   const [acceptedDistanceInfo, setAcceptedDistanceInfo] = useState<{
     distanceMeters: number;
     allowedRadiusMeters: number;
@@ -57,14 +77,19 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [localAttemptCount, setLocalAttemptCount] = useState<number | null>(null);
   const [localMaxAttempts, setLocalMaxAttempts] = useState<number | null>(null);
   const [localCanRetry, setLocalCanRetry] = useState<boolean | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
   const isMountedRef = useRef(false);
   const gpsInFlightRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
     return () => {
       isMountedRef.current = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -76,7 +101,11 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   }, []);
 
   // Khôi phục trạng thái đã điểm danh & số lần thử từ server khi tải lại trang (F5) (BUG-09 / QE-98)
-  const { data: myAttendance } = useQuery({
+  const {
+    data: myAttendance,
+    dataUpdatedAt: myAttendanceUpdatedAt,
+    isLoading: isLoadingMyAttendance,
+  } = useQuery({
     queryKey: ['my-attendance', eventId],
     queryFn: () => fetchMyAttendance(eventId),
     enabled: Boolean(eventId) && typeof fetchMyAttendance === 'function',
@@ -85,6 +114,20 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
   const acceptedAt =
     localAcceptedAt ?? (myAttendance?.status === 'ACCEPTED' ? (myAttendance.acceptedAt ?? null) : null);
+  const hasActiveOptimisticPending =
+    localPendingEvidence !== null && myAttendanceUpdatedAt <= localPendingEvidence.atQueryUpdatedAt;
+  const isPendingEvidence =
+    !acceptedAt && (myAttendance?.status === 'PENDING' || hasActiveOptimisticPending);
+  const pendingSubmittedAt =
+    myAttendance?.status === 'PENDING'
+      ? (myAttendance.submittedAt ?? localPendingEvidence?.submittedAt ?? null)
+      : hasActiveOptimisticPending
+        ? localPendingEvidence.submittedAt
+        : null;
+  const isRejectedEvidence =
+    !acceptedAt && !isPendingEvidence && myAttendance?.status === 'REJECTED';
+  const rejectedReason = isRejectedEvidence ? myAttendance?.rejectionReason ?? null : null;
+
   const maxAttempts = localMaxAttempts ?? myAttendance?.maxAttempts ?? 3;
   const attemptCount = Math.max(localAttemptCount ?? 0, myAttendance?.attemptCount ?? 0);
   const canRetry =
@@ -96,6 +139,23 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     !isGpsMethod ||
     event?.allowedRadiusMeters != null ||
     (event?.gpsLat != null && event?.gpsLng != null);
+
+  const effectiveEvidenceDeadlineIso = (() => {
+    if (event?.evidenceDeadline) return event.evidenceDeadline;
+    if (!event?.attendanceCloseAt) return null;
+    const closeMs = Date.parse(event.attendanceCloseAt);
+    if (Number.isNaN(closeMs)) return null;
+    return new Date(closeMs + DEFAULT_EVIDENCE_WINDOW_MS).toISOString();
+  })();
+
+  const isEvidenceWindowOpen = (() => {
+    if (event?.attendanceOpen) return true;
+    if (!event?.attendanceOpenAt || !effectiveEvidenceDeadlineIso) return false;
+    const openMs = Date.parse(event.attendanceOpenAt);
+    const deadlineMs = Date.parse(effectiveEvidenceDeadlineIso);
+    if (Number.isNaN(openMs) || Number.isNaN(deadlineMs)) return false;
+    return nowMs >= openMs && nowMs <= deadlineMs;
+  })();
 
   const handleCheckInError = (err: unknown) => {
     const apiError = err instanceof ApiErrorException ? err.apiError : undefined;
@@ -165,9 +225,12 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   };
 
   const checkInMutation = useMutation({
-    mutationFn: (token: string) => checkInQr(eventId, token.trim()),
+    mutationFn: ({ token, idempotencyKey }: QrSubmission) =>
+      checkInQr(eventId, token.trim(), idempotencyKey),
     onSuccess: (data) => {
       setCheckInError(null);
+      setPendingQrSubmission(null);
+      setLocalPendingEvidence(null);
       setLocalAcceptedAt(data.acceptedAt);
       setIsScannerOpen(false);
       queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
@@ -175,8 +238,38 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
       queryClient.invalidateQueries({ queryKey: ['event', eventId] });
       if (onCheckedIn) onCheckedIn();
     },
-    onError: handleCheckInError,
+    onError: (err: unknown, submission) => {
+      const status = err instanceof ApiErrorException ? err.status : undefined;
+      if (status !== undefined && status >= 400 && status < 500) {
+        setPendingQrSubmission(null);
+        handleCheckInError(err);
+        return;
+      }
+      setPendingQrSubmission(submission);
+      const message =
+        status === undefined
+          ? 'Mất kết nối mạng khi gửi mã QR điểm danh.'
+          : 'Máy chủ chưa xác nhận yêu cầu điểm danh QR.';
+      setCheckInError(`${message} Bấm “Gửi lại yêu cầu trước” để gửi lại mã đã quét.`);
+    },
   });
+
+  const submitNewQrToken = useCallback(
+    (rawToken: string) => {
+      const trimmed = rawToken.trim();
+      if (!trimmed) return;
+      setCheckInError(null);
+      setPendingQrSubmission(null);
+      checkInMutation.mutate({ token: trimmed, idempotencyKey: createIdempotencyKey() });
+    },
+    [checkInMutation]
+  );
+
+  const handleRetryPendingQrCheckIn = () => {
+    if (isQrRetryDisabled || !pendingQrSubmission) return;
+    setCheckInError(null);
+    checkInMutation.mutate(pendingQrSubmission);
+  };
 
   const gpsCheckInMutation = useMutation({
     mutationFn: ({ payload, idempotencyKey }: GpsSubmission) => {
@@ -190,6 +283,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
       if (!isMountedRef.current) return;
       setCheckInError(null);
       setPendingGpsSubmission(null);
+      setLocalPendingEvidence(null);
       setLocalAcceptedAt(data.acceptedAt);
       setAcceptedDistanceInfo({
         distanceMeters: data.distanceMeters,
@@ -245,19 +339,19 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   };
 
   const handleRetryPendingGpsCheckIn = () => {
-    if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured || !pendingGpsSubmission) return;
+    if (gpsInFlightRef.current || isGpsRetryDisabled || !pendingGpsSubmission) return;
     gpsInFlightRef.current = true;
     setCheckInError(null);
     gpsCheckInMutation.mutate(pendingGpsSubmission);
   };
 
-  const checkInMutationRef = useRef(checkInMutation.mutate);
+  const submitNewQrTokenRef = useRef(submitNewQrToken);
   useEffect(() => {
-    checkInMutationRef.current = checkInMutation.mutate;
+    submitNewQrTokenRef.current = submitNewQrToken;
   });
 
   useEffect(() => {
-    if (!isGpsMethod && isScannerOpen) {
+    if (!isGpsMethod && !isEvidenceMethod && isScannerOpen) {
       const scanner = new Html5QrcodeScanner(
         'qr-reader-container',
         { fps: 10, qrbox: { width: 250, height: 250 } },
@@ -270,7 +364,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
           if (decodedText) {
             scanner.clear().catch(console.error);
             setIsScannerOpen(false);
-            checkInMutationRef.current(decodedText);
+            submitNewQrTokenRef.current(decodedText);
           }
         },
         () => {
@@ -282,11 +376,21 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
         scanner.clear().catch(() => {});
       };
     }
-  }, [isGpsMethod, isScannerOpen]);
+  }, [isGpsMethod, isEvidenceMethod, isScannerOpen]);
 
   const isAttendanceOpen = event?.attendanceOpen ?? false;
   const isPending = checkInMutation.isPending || gpsCheckInMutation.isPending || isLocating;
   const isActionDisabled = isPending || isLimitReached || !isAttendanceOpen;
+  const isQrRetryDisabled = isPending;
+  const isGpsRetryDisabled = isPending || !isGpsConfigured;
+  const hasPendingAutomaticRetry = Boolean(pendingQrSubmission || pendingGpsSubmission);
+
+  // Khi cổng vừa đóng trong lúc đang có yêu cầu retry treo, tự đọc lại /attendance/me để đối chiếu trạng thái thật trên server
+  useEffect(() => {
+    if (!isAttendanceOpen && hasPendingAutomaticRetry && !acceptedAt) {
+      void queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
+    }
+  }, [isAttendanceOpen, hasPendingAutomaticRetry, acceptedAt, queryClient, eventId]);
   const errorMessage = checkInError instanceof GeolocationAcquisitionError
     ? checkInError.message
     : checkInError;
@@ -296,23 +400,35 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center text-teal-600">
-            {isGpsMethod ? <MapPin className="w-5 h-5" /> : <QrCode className="w-5 h-5" />}
+            {isEvidenceMethod ? (
+              <ImagePlus className="w-5 h-5" />
+            ) : isGpsMethod ? (
+              <MapPin className="w-5 h-5" />
+            ) : (
+              <QrCode className="w-5 h-5" />
+            )}
           </div>
           <div>
             <h3 className="font-semibold text-slate-900">
-              {isGpsMethod ? 'Điểm danh sự kiện (GPS)' : 'Điểm danh sự kiện (QR Động)'}
+              {isEvidenceMethod
+                ? 'Điểm danh sự kiện (Ảnh minh chứng)'
+                : isGpsMethod
+                  ? 'Điểm danh sự kiện (GPS)'
+                  : 'Điểm danh sự kiện (QR Động)'}
             </h3>
             <p className="text-xs text-slate-500">
-              {isGpsMethod
-                ? `Xác nhận vị trí hiện tại của bạn nằm trong bán kính cho phép (${allowedRadiusMeters} m) của sự kiện.`
-                : 'Quét mã QR do Ban tổ chức hiển thị trên máy chiếu để xác nhận tham dự.'}
+              {isEvidenceMethod
+                ? 'Tải lên ảnh minh chứng tham dự (JPEG/PNG dưới 5 MB) để Ban cán sự lớp xác nhận.'
+                : isGpsMethod
+                  ? `Xác nhận vị trí hiện tại của bạn nằm trong bán kính cho phép (${allowedRadiusMeters} m) của sự kiện.`
+                  : 'Quét mã QR do Ban tổ chức hiển thị trên máy chiếu để xác nhận tham dự.'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
           {/* Badge đếm lượt xác nhận theo Figma */}
-          {!acceptedAt && (
+          {!acceptedAt && !isEvidenceMethod && (
             <div
               data-testid="attempt-counter-badge"
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
@@ -332,6 +448,10 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
           {acceptedAt ? (
             <StatusBadge status="ACCEPTED" />
+          ) : isPendingEvidence ? (
+            <StatusBadge status="PENDING" />
+          ) : isRejectedEvidence ? (
+            <StatusBadge status="REJECTED" />
           ) : (
             <div className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-400" />
@@ -375,20 +495,58 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
         </div>
       ) : (
         <div className="space-y-4">
+          {isPendingEvidence && (
+            <div
+              data-testid="evidence-pending-card"
+              className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-4 flex items-start gap-3"
+            >
+              <Hourglass className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs sm:text-sm">
+                <h4 className="font-semibold text-amber-900">Đã nộp. Đang chờ Ban cán sự duyệt</h4>
+                <p className="text-amber-800 mt-0.5">
+                  Hồ sơ minh chứng đang ở trạng thái <strong>Chờ duyệt (PENDING)</strong> — chưa được tính là đã điểm danh cho đến khi Ban cán sự phê duyệt.
+                  {pendingSubmittedAt ? ` Thời điểm nộp: ${formatDateTime(pendingSubmittedAt)}.` : ''}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isRejectedEvidence && (
+            <div
+              data-testid="evidence-rejected-card"
+              className="bg-rose-50 border border-rose-200 text-rose-900 rounded-lg p-4 flex items-start gap-3"
+            >
+              <XCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs sm:text-sm">
+                <h4 className="font-semibold text-rose-900">Minh chứng trước đó đã bị từ chối</h4>
+                {rejectedReason && (
+                  <p className="text-rose-800 mt-0.5">
+                    <strong>Lý do:</strong> {rejectedReason}
+                  </p>
+                )}
+                <p className="text-rose-700 mt-1">
+                  {isEvidenceWindowOpen
+                    ? 'Bạn có thể nộp lại ảnh minh chứng rõ nét hơn trong thời hạn cho phép hoặc gửi khiếu nại.'
+                    : 'Đã quá hạn nộp minh chứng. Bạn có thể gửi khiếu nại nếu cần xem xét lại.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Cảnh báo khi vượt quá hạn ngạch 3 lần thử */}
-          {isLimitReached ? (
+          {!isEvidenceMethod && isLimitReached ? (
             <div className="flex items-start gap-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg p-3 text-xs sm:text-sm">
               <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold text-rose-900">Đã khóa chức năng điểm danh tự động</p>
                 <p className="text-rose-700 mt-0.5">
                   {isGpsMethod
-                    ? `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử điểm danh GPS. Vui lòng gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`
-                    : `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử quét mã QR. Vui lòng gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`}
+                    ? `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử điểm danh GPS. Vui lòng nộp ảnh minh chứng dự phòng hoặc gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`
+                    : `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử quét mã QR. Vui lòng nộp ảnh minh chứng dự phòng hoặc gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`}
                 </p>
               </div>
             </div>
-          ) : !isAttendanceOpen ? (
+          ) : !isEvidenceMethod && !isAttendanceOpen ? (
             <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 text-xs sm:text-sm">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>Chưa đến hoặc đã hết giờ mở điểm danh cho sự kiện này.</span>
@@ -400,7 +558,34 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
             </div>
           ) : null}
 
-          {isGpsMethod ? (
+          {isEvidenceMethod ? (
+            <div className="space-y-3" data-testid="evidence-primary-panel">
+              {!isEvidenceWindowOpen && !isPendingEvidence && (
+                <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 text-xs sm:text-sm">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Chưa đến giờ mở hoặc đã quá thời hạn nộp minh chứng cho sự kiện này.</span>
+                </div>
+              )}
+              {effectiveEvidenceDeadlineIso && (
+                <p className="text-xs text-slate-600" data-testid="evidence-deadline-info">
+                  <strong>Hạn nộp minh chứng:</strong> {formatDateTime(effectiveEvidenceDeadlineIso)}
+                </p>
+              )}
+              {!isPendingEvidence && (
+                <ImageUploader
+                  eventId={eventId}
+                  disabled={!isEvidenceWindowOpen || isLoadingMyAttendance}
+                  onSubmitted={(res) => {
+                    setLocalPendingEvidence({
+                      evidenceId: res.evidenceId,
+                      submittedAt: new Date().toISOString(),
+                      atQueryUpdatedAt: myAttendanceUpdatedAt,
+                    });
+                  }}
+                />
+              )}
+            </div>
+          ) : isGpsMethod ? (
             <div className="space-y-3" data-testid="gps-attendance-panel">
               {!isLimitReached && isAttendanceOpen && isGpsConfigured && (
                 <GeoPermissionPrompt
@@ -424,7 +609,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                       variant="primary"
                       icon={<LocateFixed className="w-4 h-4" />}
                       onClick={handleRetryPendingGpsCheckIn}
-                      disabled={isActionDisabled || !isGpsConfigured}
+                      disabled={isGpsRetryDisabled}
                       loading={gpsCheckInMutation.isPending}
                     >
                       {gpsCheckInMutation.isPending
@@ -494,8 +679,21 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
               )}
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                {pendingQrSubmission && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    icon={<RefreshCw className="w-4 h-4" />}
+                    onClick={handleRetryPendingQrCheckIn}
+                    disabled={isQrRetryDisabled}
+                    loading={checkInMutation.isPending}
+                  >
+                    {checkInMutation.isPending ? 'Đang gửi lại...' : 'Gửi lại yêu cầu trước'}
+                  </Button>
+                )}
+
                 <Button
-                  variant="primary"
+                  variant={pendingQrSubmission ? 'outline' : 'primary'}
                   icon={<Camera className="w-4 h-4" />}
                   onClick={() => setIsScannerOpen((prev) => !prev)}
                   disabled={isActionDisabled}
@@ -510,7 +708,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (manualToken.trim() && !isActionDisabled) {
-                      checkInMutation.mutate(manualToken.trim());
+                      submitNewQrToken(manualToken);
                     }
                   }}
                   className="flex-1 flex gap-2"
@@ -541,6 +739,45 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                 * Lưu ý bảo mật: Mã QR tự động đổi sau mỗi {event?.qrRotationSeconds ?? 10} giây. Tối đa {maxAttempts} lần thử sai trước khi bị tạm khóa.
               </p>
             </>
+          )}
+
+          {/* Kênh nộp ảnh minh chứng dự phòng cho sự kiện QR / GPS */}
+          {!isEvidenceMethod && !isPendingEvidence && isEvidenceWindowOpen && (
+            <div className="border-t border-slate-200 pt-4 space-y-3" data-testid="evidence-fallback-section">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs text-slate-600">
+                  <span className="font-semibold text-slate-800">Không thể quét QR/GPS?</span>{' '}
+                  Bạn có thể nộp ảnh minh chứng để Ban cán sự duyệt
+                  {effectiveEvidenceDeadlineIso ? ` (hạn đến ${formatDateTime(effectiveEvidenceDeadlineIso)})` : ''}.
+                </div>
+                {!(isLimitReached || !isAttendanceOpen) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={<ImagePlus className="w-4 h-4" />}
+                    onClick={() => setShowFallbackEvidence((prev) => !prev)}
+                  >
+                    {showFallbackEvidence ? 'Ẩn nộp minh chứng' : 'Nộp ảnh minh chứng'}
+                  </Button>
+                )}
+              </div>
+
+              {(isLimitReached || !isAttendanceOpen || showFallbackEvidence) && (
+                <ImageUploader
+                  eventId={eventId}
+                  disabled={isLoadingMyAttendance}
+                  onSubmitted={(res) => {
+                    setLocalPendingEvidence({
+                      evidenceId: res.evidenceId,
+                      submittedAt: new Date().toISOString(),
+                      atQueryUpdatedAt: myAttendanceUpdatedAt,
+                    });
+                    setShowFallbackEvidence(false);
+                  }}
+                />
+              )}
+            </div>
           )}
         </div>
       )}

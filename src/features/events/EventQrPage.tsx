@@ -104,10 +104,23 @@ export const EventQrPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-full text-xs">
-            <RefreshCw className="w-3.5 h-3.5 text-teal-400 animate-spin" />
-            <span>Đổi mã sau: <strong className="text-teal-400 font-mono text-sm">{countdown}s</strong></span>
-          </div>
+          {qrError ? (
+            <div
+              data-testid="qr-status-stopped"
+              className="flex items-center gap-2 bg-rose-950/60 border border-rose-700/60 px-3 py-1.5 rounded-full text-xs text-rose-200"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400" aria-hidden="true" />
+              <span>Đã dừng tự động làm mới</span>
+            </div>
+          ) : (
+            <div
+              data-testid="qr-status-active"
+              className="flex items-center gap-2 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-full text-xs"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-teal-400 animate-spin" aria-hidden="true" />
+              <span>Đổi mã sau: <strong className="text-teal-400 font-mono text-sm">{countdown}s</strong></span>
+            </div>
+          )}
 
           <Button
             variant="outline"
