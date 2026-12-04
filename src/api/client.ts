@@ -1,3 +1,5 @@
+import type { LoginResponse } from '../features/auth/types';
+
 export interface ApiError {
   code: string;
   message: string;
@@ -18,40 +20,164 @@ export class ApiErrorException extends Error {
   }
 }
 
+type UnauthorizedHandler = (reasonCode?: string) => void;
+type TokenRefreshedHandler = (response: LoginResponse) => void;
+
 let tokenProvider: (() => string | null) | null = null;
-let onUnauthorizedHandler: (() => void) | null = null;
+let onUnauthorizedHandler: UnauthorizedHandler | null = null;
+let onTokenRefreshedHandler: TokenRefreshedHandler | null = null;
+let inflightRefreshPromise: Promise<LoginResponse | null> | null = null;
 
 export function setTokenProvider(provider: () => string | null) {
   tokenProvider = provider;
 }
 
-export function setOnUnauthorizedHandler(handler: () => void) {
+export function setOnUnauthorizedHandler(handler: UnauthorizedHandler) {
   onUnauthorizedHandler = handler;
+}
+
+export function setOnTokenRefreshedHandler(handler: TokenRefreshedHandler | null) {
+  onTokenRefreshedHandler = handler;
+}
+
+export function getCookie(name: string): string | null {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return null;
+  }
+  const cookies = document.cookie.split(';');
+  for (const part of cookies) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const cookieName = trimmed.slice(0, eqIdx);
+    if (cookieName === name) {
+      try {
+        return decodeURIComponent(trimmed.slice(eqIdx + 1));
+      } catch {
+        return trimmed.slice(eqIdx + 1);
+      }
+    }
+  }
+  return null;
+}
+
+export function resolveApiUrl(
+  endpoint: string,
+  rawBaseUrl: string = import.meta.env.VITE_API_URL ?? ''
+): string {
+  if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+    return endpoint;
+  }
+
+  const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const base = rawBaseUrl.trim().replace(/\/+$/, '');
+  if (!base) {
+    return normalizedEndpoint;
+  }
+
+  if (base.startsWith('/')) {
+    if (normalizedEndpoint === base || normalizedEndpoint.startsWith(`${base}/`)) {
+      return normalizedEndpoint;
+    }
+    return `${base}${normalizedEndpoint}`;
+  }
+
+  try {
+    const parsedBase = new URL(base);
+    const basePath = parsedBase.pathname.replace(/\/+$/, '');
+    if (basePath && (normalizedEndpoint === basePath || normalizedEndpoint.startsWith(`${basePath}/`))) {
+      return `${base}${normalizedEndpoint.slice(basePath.length)}`;
+    }
+    return `${base}${normalizedEndpoint}`;
+  } catch {
+    return `${base}${normalizedEndpoint}`;
+  }
+}
+
+function isLoginEndpoint(targetUrl: string): boolean {
+  const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
+  return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
+}
+
+function isRefreshExcludedEndpoint(targetUrl: string): boolean {
+  const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
+  return (
+    isLoginEndpoint(targetUrl) ||
+    pathOnly === '/api/v1/auth/refresh' ||
+    pathOnly.endsWith('/auth/refresh') ||
+    pathOnly === '/api/v1/auth/logout' ||
+    pathOnly.endsWith('/auth/logout') ||
+    pathOnly === '/api/v1/auth/logout-all' ||
+    pathOnly.endsWith('/auth/logout-all')
+  );
+}
+
+export async function refreshAuthSession(): Promise<LoginResponse | null> {
+  if (inflightRefreshPromise) {
+    return inflightRefreshPromise;
+  }
+
+  const xsrfToken = getCookie('XSRF-TOKEN');
+  if (!xsrfToken) {
+    return null;
+  }
+
+  inflightRefreshPromise = (async () => {
+    try {
+      const response = await fetch(resolveApiUrl('/api/v1/auth/refresh'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-XSRF-TOKEN': xsrfToken,
+        },
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const data = (await response.json()) as LoginResponse;
+      if (data?.accessToken) {
+        onTokenRefreshedHandler?.(data);
+        return data;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      inflightRefreshPromise = null;
+    }
+  })();
+
+  return inflightRefreshPromise;
 }
 
 export async function apiClient<T>(
   endpoint: string,
-  options: RequestInit & { idempotencyKey?: string } = {}
+  options: RequestInit & { idempotencyKey?: string; _retriedAfterRefresh?: boolean } = {}
 ): Promise<T> {
-  const { idempotencyKey, headers: customHeaders, ...restOptions } = options;
+  const { idempotencyKey, headers: customHeaders, _retriedAfterRefresh, ...restOptions } = options;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(customHeaders as Record<string, string>),
   };
 
-  const token = tokenProvider ? tokenProvider() : null;
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  if (!headers['Authorization']) {
+    const token = tokenProvider ? tokenProvider() : null;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
   }
 
   if (idempotencyKey) {
     headers['Idempotency-Key'] = idempotencyKey;
   }
 
-  const url = endpoint.startsWith('http') ? endpoint : endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const url = resolveApiUrl(endpoint);
 
   const response = await fetch(url, {
+    credentials: 'include',
     ...restOptions,
     headers,
   });
@@ -77,8 +203,27 @@ export async function apiClient<T>(
       }
     }
 
-    if (response.status === 401 && onUnauthorizedHandler) {
-      onUnauthorizedHandler();
+    if (
+      response.status === 401 &&
+      !_retriedAfterRefresh &&
+      !isRefreshExcludedEndpoint(url) &&
+      getCookie('XSRF-TOKEN')
+    ) {
+      const refreshed = await refreshAuthSession();
+      if (refreshed?.accessToken) {
+        return apiClient<T>(endpoint, {
+          ...options,
+          _retriedAfterRefresh: true,
+          headers: {
+            ...(customHeaders as Record<string, string>),
+            Authorization: `Bearer ${refreshed.accessToken}`,
+          },
+        });
+      }
+    }
+
+    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url)) {
+      onUnauthorizedHandler(errorData?.code);
     }
 
     throw new ApiErrorException(response.status, errorData);
@@ -90,4 +235,3 @@ export async function apiClient<T>(
 
   return response.text() as unknown as Promise<T>;
 }
-

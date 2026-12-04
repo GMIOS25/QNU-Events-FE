@@ -8,7 +8,8 @@ export interface FieldProps extends React.InputHTMLAttributes<HTMLInputElement> 
 
 export const Field = React.forwardRef<HTMLInputElement, FieldProps>(
   ({ label, id, error, hint, className = '', required, ...props }, ref) => {
-    const fieldId = id || props.name || Math.random().toString(36).substring(2, 9);
+    const generatedId = React.useId();
+    const fieldId = id || props.name || generatedId;
     const errorId = `${fieldId}-error`;
     const hintId = `${fieldId}-hint`;
 
