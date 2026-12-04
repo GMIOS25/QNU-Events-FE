@@ -36,7 +36,9 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
   onSubmitted,
 }) => {
   const codeInputId = useId();
+  const codeErrorId = `${codeInputId}-error`;
   const fileInputId = useId();
+  const fileErrorId = `${fileInputId}-error`;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isControlledPending = onPendingSubmissionChange !== undefined;
@@ -228,6 +230,13 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
     }
   };
 
+  const handleRetryPrevious = () => {
+    // Cho phép gửi lại yêu cầu cũ ngay cả khi vừa hết hạn nộp mới (server tra cache Idempotency-Key trước)
+    if (disabled || isValidatingFile || uploadMutation.isPending || !activePendingSubmission) return;
+    setSubmitError(null);
+    uploadMutation.mutate(activePendingSubmission);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!allowNewSubmission || isValidatingFile || uploadMutation.isPending || activePendingSubmission) return;
@@ -252,13 +261,6 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
     };
     updatePendingSubmission(submission);
     uploadMutation.mutate(submission);
-  };
-
-  const handleRetryPrevious = () => {
-    // Cho phép gửi lại yêu cầu cũ ngay cả khi vừa hết hạn nộp mới (server tra cache Idempotency-Key trước)
-    if (disabled || isValidatingFile || uploadMutation.isPending || !activePendingSubmission) return;
-    setSubmitError(null);
-    uploadMutation.mutate(activePendingSubmission);
   };
 
   if (submittedSummary) {
@@ -357,12 +359,19 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
           value={studentCode}
           onChange={(e) => handleStudentCodeChange(e.target.value)}
           disabled={!allowNewSubmission || uploadMutation.isPending}
+          aria-invalid={Boolean(codeError)}
+          aria-describedby={codeError ? codeErrorId : undefined}
           placeholder="Ví dụ: 4901040002"
           data-testid="proxy-student-code-input"
           className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-slate-100 disabled:text-slate-400"
         />
         {codeError && (
-          <p role="alert" data-testid="proxy-code-error" className="mt-1 text-xs font-medium text-rose-600">
+          <p
+            id={codeErrorId}
+            role="alert"
+            data-testid="proxy-code-error"
+            className="mt-1 text-xs font-medium text-rose-600"
+          >
             {codeError}
           </p>
         )}
@@ -378,6 +387,8 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
           type="file"
           accept="image/jpeg,image/png"
           disabled={!allowNewSubmission || uploadMutation.isPending}
+          aria-invalid={Boolean(fileError)}
+          aria-describedby={fileError ? fileErrorId : undefined}
           onChange={(e) => {
             const file = e.target.files?.[0] ?? null;
             void handleFileSelected(file);
@@ -386,7 +397,12 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
           className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-medium file:bg-white file:text-slate-700 hover:file:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 rounded-lg border border-slate-200 bg-white p-1.5 disabled:opacity-50"
         />
         {fileError && (
-          <p role="alert" data-testid="proxy-file-error" className="mt-1.5 text-xs font-medium text-rose-600">
+          <p
+            id={fileErrorId}
+            role="alert"
+            data-testid="proxy-file-error"
+            className="mt-1.5 text-xs font-medium text-rose-600"
+          >
             {fileError}
           </p>
         )}
