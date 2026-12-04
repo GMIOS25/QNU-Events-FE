@@ -1,13 +1,32 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { checkInQr, fetchMyAttendance } from '../../api/events';
+import { ApiErrorException } from '../../api/client';
+import { checkInQr, checkInGps, fetchMyAttendance } from '../../api/events';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
-import { QrCode, Camera, CheckCircle2, AlertCircle, KeyRound, Clock, ShieldAlert } from 'lucide-react';
+import {
+  QrCode,
+  Camera,
+  CheckCircle2,
+  AlertCircle,
+  KeyRound,
+  Clock,
+  ShieldAlert,
+  MapPin,
+  LocateFixed,
+} from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { formatDateTime } from '../../lib/time';
-import type { EventDetail, AttendanceErrorDetails } from '../events/types';
+import { createIdempotencyKey } from '../../lib/idempotency';
+import type { EventDetail, AttendanceErrorDetails, GpsCheckInRequest } from '../events/types';
+import {
+  DEFAULT_GPS_RADIUS_METERS,
+  GeolocationAcquisitionError,
+  formatDistanceMeters,
+  requestCurrentGpsPosition,
+} from './gpsUtils';
+import { GeoPermissionPrompt, type GeoPermissionState } from './GeoPermissionPrompt';
 
 export interface AttendanceSlotProps {
   eventId: string;
@@ -15,16 +34,46 @@ export interface AttendanceSlotProps {
   onCheckedIn?: () => void;
 }
 
+interface GpsSubmission {
+  payload: GpsCheckInRequest;
+  idempotencyKey: string;
+}
+
 export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, onCheckedIn }) => {
   const queryClient = useQueryClient();
+  const isGpsMethod = event?.attendanceMethod === 'GPS';
   const [manualToken, setManualToken] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [checkInError, setCheckInError] = useState<string | GeolocationAcquisitionError | null>(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [isLocating, setIsLocating] = useState(false);
+  const [geoPermissionOverride, setGeoPermissionOverride] = useState<GeoPermissionState | null>(null);
+  const [lastPosition, setLastPosition] = useState<GpsCheckInRequest | null>(null);
+  const [pendingGpsSubmission, setPendingGpsSubmission] = useState<GpsSubmission | null>(null);
+  const [acceptedDistanceInfo, setAcceptedDistanceInfo] = useState<{
+    distanceMeters: number;
+    allowedRadiusMeters: number;
+  } | null>(null);
   const [localAcceptedAt, setLocalAcceptedAt] = useState<string | null>(null);
   const [localAttemptCount, setLocalAttemptCount] = useState<number | null>(null);
   const [localMaxAttempts, setLocalMaxAttempts] = useState<number | null>(null);
   const [localCanRetry, setLocalCanRetry] = useState<boolean | null>(null);
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
+  const isMountedRef = useRef(false);
+  const gpsInFlightRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const handleGeoPermissionChange = useCallback(() => {
+    setGeoPermissionOverride(null);
+    setCheckInError((error) => (
+      error instanceof GeolocationAcquisitionError && error.code === 1 ? null : error
+    ));
+  }, []);
 
   // Khôi phục trạng thái đã điểm danh & số lần thử từ server khi tải lại trang (F5) (BUG-09 / QE-98)
   const { data: myAttendance } = useQuery({
@@ -42,11 +91,83 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     localCanRetry !== null ? localCanRetry : myAttendance ? myAttendance.canRetry : true;
 
   const isLimitReached = !acceptedAt && (!canRetry || attemptCount >= maxAttempts);
+  const allowedRadiusMeters = event?.allowedRadiusMeters ?? DEFAULT_GPS_RADIUS_METERS;
+  const isGpsConfigured =
+    !isGpsMethod ||
+    event?.allowedRadiusMeters != null ||
+    (event?.gpsLat != null && event?.gpsLng != null);
+
+  const handleCheckInError = (err: unknown) => {
+    const apiError = err instanceof ApiErrorException ? err.apiError : undefined;
+    const code = apiError?.code ?? (err instanceof Error ? err.message : undefined);
+    let msg = apiError?.message || 'Điểm danh không thành công.';
+
+    const details: AttendanceErrorDetails | undefined = apiError?.details;
+    if (details) {
+      if (typeof details.attemptCount === 'number') {
+        setLocalAttemptCount(details.attemptCount);
+      }
+      if (typeof details.maxAttempts === 'number') {
+        setLocalMaxAttempts(details.maxAttempts);
+      }
+      if (typeof details.canRetry === 'boolean') {
+        setLocalCanRetry(details.canRetry);
+      }
+    }
+
+    if (code === 'ALREADY_CHECKED_IN') {
+      msg = 'Bạn đã điểm danh sự kiện này rồi.';
+    } else if (code === 'ATTEMPT_LIMIT_REACHED') {
+      msg = `Bạn đã vượt quá số lần thử điểm danh cho phép (tối đa ${maxAttempts} lần). Vui lòng liên hệ Ban tổ chức.`;
+      setLocalAttemptCount(maxAttempts);
+      setLocalCanRetry(false);
+      setIsScannerOpen(false);
+    } else if (code === 'GPS_OUT_OF_RANGE') {
+      const targetRadius =
+        typeof details?.allowedRadiusMeters === 'number'
+          ? details.allowedRadiusMeters
+          : allowedRadiusMeters;
+      const distText =
+        typeof details?.distanceMeters === 'number'
+          ? formatDistanceMeters(details.distanceMeters, targetRadius, true)
+          : null;
+      const remainingText =
+        typeof details?.remainingAttempts === 'number'
+          ? details.remainingAttempts > 0
+            ? ` Còn ${details.remainingAttempts} lượt thử.`
+            : ' Bạn đã dùng hết lượt thử.'
+          : '';
+      msg = distText
+        ? `Vị trí hiện tại của bạn cách tâm sự kiện ${distText}, vượt quá bán kính cho phép (${targetRadius} m).${remainingText}`
+        : `Vị trí hiện tại của bạn nằm ngoài bán kính điểm danh (${targetRadius} m).${remainingText}`;
+    } else if (code === 'GPS_NOT_CONFIGURED') {
+      msg = 'Sự kiện chưa được cấu hình tọa độ điểm danh GPS. Vui lòng liên hệ Ban tổ chức.';
+    } else if (isGpsMethod && code === 'VALIDATION_FAILED') {
+      msg = details?.reason === 'IDEMPOTENCY_PAYLOAD_MISMATCH'
+        ? 'Yêu cầu trước có dữ liệu vị trí khác. Vui lòng lấy lại vị trí để gửi yêu cầu điểm danh mới.'
+        : 'Vị trí GPS gửi lên không hợp lệ. Vui lòng lấy lại vị trí và thử lại.';
+    } else if (code === 'QR_EXPIRED') {
+      msg = `Mã QR đã hết hạn (xoay vòng ${event?.qrRotationSeconds ?? 10} giây). Vui lòng quét lại mã đang hiển thị.`;
+    } else if (code === 'QR_BAD_SIGNATURE' || code === 'QR_MALFORMED') {
+      msg = 'Mã QR không hợp lệ hoặc chữ ký bảo mật sai lệch.';
+    } else if (code === 'QR_WRONG_EVENT') {
+      msg = 'Mã QR không thuộc sự kiện này.';
+    } else if (code === 'ATTENDANCE_NOT_OPEN') {
+      msg = 'Chưa đến hoặc đã hết thời gian mở cửa sổ điểm danh.';
+    } else if (code === 'EVENT_NOT_PUBLISHED') {
+      msg = 'Sự kiện chưa được công bố.';
+    } else if (code === 'NOT_REGISTERED') {
+      msg = 'Bạn chưa đăng ký giữ chỗ sự kiện này nên không thể điểm danh.';
+    }
+
+    queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
+    setCheckInError(msg);
+  };
 
   const checkInMutation = useMutation({
     mutationFn: (token: string) => checkInQr(eventId, token.trim()),
     onSuccess: (data) => {
-      setErrorMessage(null);
+      setCheckInError(null);
       setLocalAcceptedAt(data.acceptedAt);
       setIsScannerOpen(false);
       queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
@@ -54,49 +175,81 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
       queryClient.invalidateQueries({ queryKey: ['event', eventId] });
       if (onCheckedIn) onCheckedIn();
     },
-    onError: (err: any) => {
-      const apiError = err?.apiError;
-      const code = apiError?.code || err?.message;
-      let msg = apiError?.message || 'Điểm danh không thành công.';
+    onError: handleCheckInError,
+  });
 
-      if (apiError?.details) {
-        const details = apiError.details as AttendanceErrorDetails;
-        if (typeof details.attemptCount === 'number') {
-          setLocalAttemptCount(details.attemptCount);
-        }
-        if (typeof details.maxAttempts === 'number') {
-          setLocalMaxAttempts(details.maxAttempts);
-        }
-        if (typeof details.canRetry === 'boolean') {
-          setLocalCanRetry(details.canRetry);
-        }
-      }
-
-      if (code === 'ALREADY_CHECKED_IN') {
-        msg = 'Bạn đã điểm danh sự kiện này rồi.';
-      } else if (code === 'ATTEMPT_LIMIT_REACHED') {
-        msg = 'Bạn đã vượt quá số lần thử điểm danh cho phép (tối đa 3 lần). Vui lòng liên hệ Ban tổ chức.';
-        setLocalAttemptCount(maxAttempts);
-        setLocalCanRetry(false);
-        setIsScannerOpen(false);
-      } else if (code === 'QR_EXPIRED') {
-        msg = `Mã QR đã hết hạn (xoay vòng ${event?.qrRotationSeconds ?? 10} giây). Vui lòng quét lại mã đang hiển thị.`;
-      } else if (code === 'QR_BAD_SIGNATURE' || code === 'QR_MALFORMED') {
-        msg = 'Mã QR không hợp lệ hoặc chữ ký bảo mật sai lệch.';
-      } else if (code === 'QR_WRONG_EVENT') {
-        msg = 'Mã QR không thuộc sự kiện này.';
-      } else if (code === 'ATTENDANCE_NOT_OPEN') {
-        msg = 'Chưa đến hoặc đã hết thời gian mở cửa sổ điểm danh.';
-      } else if (code === 'EVENT_NOT_PUBLISHED') {
-        msg = 'Sự kiện chưa được công bố.';
-      } else if (code === 'NOT_REGISTERED') {
-        msg = 'Bạn chưa đăng ký giữ chỗ sự kiện này nên không thể điểm danh.';
-      }
-
+  const gpsCheckInMutation = useMutation({
+    mutationFn: ({ payload, idempotencyKey }: GpsSubmission) => {
+      if (!isMountedRef.current) throw new Error('Attendance view was closed.');
+      return checkInGps(eventId, payload, idempotencyKey);
+    },
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['my-attendance', eventId] });
-      setErrorMessage(msg);
+      queryClient.invalidateQueries({ queryKey: ['history'] });
+      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+      if (!isMountedRef.current) return;
+      setCheckInError(null);
+      setPendingGpsSubmission(null);
+      setLocalAcceptedAt(data.acceptedAt);
+      setAcceptedDistanceInfo({
+        distanceMeters: data.distanceMeters,
+        allowedRadiusMeters: data.allowedRadiusMeters,
+      });
+      if (onCheckedIn) onCheckedIn();
+    },
+    onError: (err: unknown, submission) => {
+      if (!isMountedRef.current) return;
+      const status = err instanceof ApiErrorException ? err.status : undefined;
+      if (status !== undefined && status >= 400 && status < 500) {
+        setPendingGpsSubmission(null);
+        handleCheckInError(err);
+        return;
+      }
+      setPendingGpsSubmission(submission);
+      const message = status === undefined
+        ? 'Mất kết nối mạng khi gửi điểm danh GPS.'
+        : 'Máy chủ chưa xác nhận yêu cầu điểm danh GPS.';
+      setCheckInError(`${message} Bấm “Gửi lại yêu cầu trước” để gửi lại vị trí đã lấy.`);
+    },
+    onSettled: () => {
+      gpsInFlightRef.current = false;
     },
   });
+
+  const handleGpsCheckIn = async () => {
+    if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured) return;
+    gpsInFlightRef.current = true;
+    setCheckInError(null);
+    setIsLocating(true);
+    let coords: GpsCheckInRequest;
+    try {
+      coords = await requestCurrentGpsPosition();
+    } catch (err: unknown) {
+      gpsInFlightRef.current = false;
+      if (!isMountedRef.current) return;
+      setIsLocating(false);
+      if (err instanceof GeolocationAcquisitionError && err.code === 1) {
+        setGeoPermissionOverride('denied');
+      }
+      setCheckInError(err instanceof GeolocationAcquisitionError
+        ? err
+        : 'Không thể lấy vị trí GPS từ thiết bị.');
+      return;
+    }
+    if (!isMountedRef.current) return;
+    setGeoPermissionOverride('granted');
+    setLastPosition(coords);
+    setPendingGpsSubmission(null);
+    setIsLocating(false);
+    gpsCheckInMutation.mutate({ payload: coords, idempotencyKey: createIdempotencyKey() });
+  };
+
+  const handleRetryPendingGpsCheckIn = () => {
+    if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured || !pendingGpsSubmission) return;
+    gpsInFlightRef.current = true;
+    setCheckInError(null);
+    gpsCheckInMutation.mutate(pendingGpsSubmission);
+  };
 
   const checkInMutationRef = useRef(checkInMutation.mutate);
   useEffect(() => {
@@ -104,7 +257,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   });
 
   useEffect(() => {
-    if (isScannerOpen) {
+    if (!isGpsMethod && isScannerOpen) {
       const scanner = new Html5QrcodeScanner(
         'qr-reader-container',
         { fps: 10, qrbox: { width: 250, height: 250 } },
@@ -129,22 +282,30 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
         scanner.clear().catch(() => {});
       };
     }
-  }, [isScannerOpen]);
+  }, [isGpsMethod, isScannerOpen]);
 
   const isAttendanceOpen = event?.attendanceOpen ?? false;
-  const isActionDisabled = checkInMutation.isPending || isLimitReached || !isAttendanceOpen;
+  const isPending = checkInMutation.isPending || gpsCheckInMutation.isPending || isLocating;
+  const isActionDisabled = isPending || isLimitReached || !isAttendanceOpen;
+  const errorMessage = checkInError instanceof GeolocationAcquisitionError
+    ? checkInError.message
+    : checkInError;
 
   return (
     <div className="bg-slate-50 rounded-xl border border-slate-200 p-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-teal-100 flex items-center justify-center text-teal-600">
-            <QrCode className="w-5 h-5" />
+            {isGpsMethod ? <MapPin className="w-5 h-5" /> : <QrCode className="w-5 h-5" />}
           </div>
           <div>
-            <h3 className="font-semibold text-slate-900">Điểm danh sự kiện (QR Động)</h3>
+            <h3 className="font-semibold text-slate-900">
+              {isGpsMethod ? 'Điểm danh sự kiện (GPS)' : 'Điểm danh sự kiện (QR Động)'}
+            </h3>
             <p className="text-xs text-slate-500">
-              Quét mã QR do Ban tổ chức hiển thị trên máy chiếu để xác nhận tham dự.
+              {isGpsMethod
+                ? `Xác nhận vị trí hiện tại của bạn nằm trong bán kính cho phép (${allowedRadiusMeters} m) của sự kiện.`
+                : 'Quét mã QR do Ban tổ chức hiển thị trên máy chiếu để xác nhận tham dự.'}
             </p>
           </div>
         </div>
@@ -187,7 +348,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
       {errorMessage && (
         <div className="mb-4">
-          <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
+          <ErrorBanner message={errorMessage} onDismiss={() => setCheckInError(null)} />
         </div>
       )}
 
@@ -199,6 +360,17 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
             <p className="text-sm text-emerald-700 mt-0.5">
               Thời gian xác nhận: {formatDateTime(acceptedAt)}. Bạn đã được ghi nhận tích lũy điểm rèn luyện.
             </p>
+            {acceptedDistanceInfo && (
+              <p className="text-xs text-emerald-700 mt-1" data-testid="gps-accepted-distance">
+                Khoảng cách xác thực:{' '}
+                {formatDistanceMeters(
+                  acceptedDistanceInfo.distanceMeters,
+                  acceptedDistanceInfo.allowedRadiusMeters,
+                  false
+                )}{' '}
+                / {acceptedDistanceInfo.allowedRadiusMeters} m cho phép.
+              </p>
+            )}
           </div>
         </div>
       ) : (
@@ -210,7 +382,9 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
               <div>
                 <p className="font-semibold text-rose-900">Đã khóa chức năng điểm danh tự động</p>
                 <p className="text-rose-700 mt-0.5">
-                  Bạn đã sử dụng hết {maxAttempts}/{maxAttempts} lần thử quét mã QR. Vui lòng gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.
+                  {isGpsMethod
+                    ? `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử điểm danh GPS. Vui lòng gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`
+                    : `Bạn đã sử dụng hết ${maxAttempts}/${maxAttempts} lần thử quét mã QR. Vui lòng gặp Ban tổ chức tại bàn điều phối để được hỗ trợ điểm danh ngoại lệ.`}
                 </p>
               </div>
             </div>
@@ -219,74 +393,155 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>Chưa đến hoặc đã hết giờ mở điểm danh cho sự kiện này.</span>
             </div>
+          ) : isGpsMethod && !isGpsConfigured ? (
+            <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-3 text-xs sm:text-sm">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Sự kiện chưa được cấu hình tọa độ tâm GPS. Vui lòng liên hệ Ban tổ chức.</span>
+            </div>
           ) : null}
 
-          {/* Camera Scanner Container */}
-          {isScannerOpen && !isLimitReached && (
-            <div className="bg-white p-4 rounded-xl border border-slate-200">
-              <div id="qr-reader-container" className="w-full max-w-sm mx-auto" />
-              <div className="text-center mt-3">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    scannerRef.current?.clear().catch(() => {});
-                    setIsScannerOpen(false);
-                  }}
-                >
-                  Đóng camera
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <Button
-              variant="primary"
-              icon={<Camera className="w-4 h-4" />}
-              onClick={() => setIsScannerOpen((prev) => !prev)}
-              disabled={isActionDisabled}
-            >
-              {isScannerOpen ? 'Tắt Camera Quét' : 'Quét mã QR bằng Camera'}
-            </Button>
-
-            <span className="text-xs text-slate-400 text-center sm:text-left">hoặc</span>
-
-            {/* Manual Token Fallback */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (manualToken.trim() && !isActionDisabled) {
-                  checkInMutation.mutate(manualToken.trim());
-                }
-              }}
-              className="flex-1 flex gap-2"
-            >
-              <div className="relative flex-1">
-                <KeyRound className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder={isLimitReached ? 'Chức năng đã bị khóa' : 'Dán chuỗi token dự phòng (qr1...)'}
-                  value={manualToken}
-                  onChange={(e) => setManualToken(e.target.value)}
-                  disabled={isActionDisabled}
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+          {isGpsMethod ? (
+            <div className="space-y-3" data-testid="gps-attendance-panel">
+              {!isLimitReached && isAttendanceOpen && isGpsConfigured && (
+                <GeoPermissionPrompt
+                  forcedState={geoPermissionOverride}
+                  onPermissionChange={handleGeoPermissionChange}
                 />
-              </div>
-              <Button
-                variant="outline"
-                type="submit"
-                disabled={!manualToken.trim() || isActionDisabled}
-                loading={checkInMutation.isPending}
-              >
-                Gửi mã
-              </Button>
-            </form>
-          </div>
+              )}
 
-          <p className="text-xs text-slate-400">
-            * Lưu ý bảo mật: Mã QR tự động đổi sau mỗi {event?.qrRotationSeconds ?? 10} giây. Tối đa {maxAttempts} lần thử sai trước khi bị tạm khóa.
-          </p>
+              {isGpsConfigured && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+                  <span>
+                    <strong>Bán kính điểm danh cho phép:</strong> {allowedRadiusMeters} m xung quanh địa điểm sự kiện
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
+                {pendingGpsSubmission ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      icon={<LocateFixed className="w-4 h-4" />}
+                      onClick={handleRetryPendingGpsCheckIn}
+                      disabled={isActionDisabled || !isGpsConfigured}
+                      loading={gpsCheckInMutation.isPending}
+                    >
+                      {gpsCheckInMutation.isPending
+                        ? 'Đang gửi lại yêu cầu...'
+                        : 'Gửi lại yêu cầu trước'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={handleGpsCheckIn}
+                      disabled={isActionDisabled || !isGpsConfigured}
+                      loading={isLocating}
+                    >
+                      {isLocating ? 'Đang lấy vị trí mới...' : 'Lấy vị trí mới'}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="primary"
+                    icon={<LocateFixed className="w-4 h-4" />}
+                    onClick={handleGpsCheckIn}
+                    disabled={isActionDisabled || !isGpsConfigured}
+                    loading={isLocating || gpsCheckInMutation.isPending}
+                  >
+                    {isLocating
+                      ? 'Đang lấy vị trí GPS...'
+                      : gpsCheckInMutation.isPending
+                        ? 'Đang xác thực vị trí...'
+                        : 'Lấy vị trí & Điểm danh GPS'}
+                  </Button>
+                )}
+
+                {lastPosition && (
+                  <div
+                    data-testid="gps-last-reading"
+                    className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-3 py-2"
+                  >
+                    Tọa độ vừa ghi nhận: {lastPosition.latitude.toFixed(6)},{' '}
+                    {lastPosition.longitude.toFixed(6)} (sai số ±
+                    {Math.round(lastPosition.accuracyMeters * 10) / 10} m)
+                  </div>
+                )}
+              </div>
+
+              <p className="text-xs text-slate-400">
+                * Lưu ý bảo mật: Vị trí GPS được xác thực trực tiếp trên máy chủ. Tối đa {maxAttempts} lần thử ngoài phạm vi trước khi bị tạm khóa.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Camera Scanner Container */}
+              {isScannerOpen && !isLimitReached && (
+                <div className="bg-white p-4 rounded-xl border border-slate-200">
+                  <div id="qr-reader-container" className="w-full max-w-sm mx-auto" />
+                  <div className="text-center mt-3">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        scannerRef.current?.clear().catch(() => {});
+                        setIsScannerOpen(false);
+                      }}
+                    >
+                      Đóng camera
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <Button
+                  variant="primary"
+                  icon={<Camera className="w-4 h-4" />}
+                  onClick={() => setIsScannerOpen((prev) => !prev)}
+                  disabled={isActionDisabled}
+                >
+                  {isScannerOpen ? 'Tắt Camera Quét' : 'Quét mã QR bằng Camera'}
+                </Button>
+
+                <span className="text-xs text-slate-400 text-center sm:text-left">hoặc</span>
+
+                {/* Manual Token Fallback */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (manualToken.trim() && !isActionDisabled) {
+                      checkInMutation.mutate(manualToken.trim());
+                    }
+                  }}
+                  className="flex-1 flex gap-2"
+                >
+                  <div className="relative flex-1">
+                    <KeyRound className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder={isLimitReached ? 'Chức năng đã bị khóa' : 'Dán chuỗi token dự phòng (qr1...)'}
+                      value={manualToken}
+                      onChange={(e) => setManualToken(e.target.value)}
+                      disabled={isActionDisabled}
+                      className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    type="submit"
+                    disabled={!manualToken.trim() || isActionDisabled}
+                    loading={checkInMutation.isPending}
+                  >
+                    Gửi mã
+                  </Button>
+                </form>
+              </div>
+
+              <p className="text-xs text-slate-400">
+                * Lưu ý bảo mật: Mã QR tự động đổi sau mỗi {event?.qrRotationSeconds ?? 10} giây. Tối đa {maxAttempts} lần thử sai trước khi bị tạm khóa.
+              </p>
+            </>
+          )}
         </div>
       )}
     </div>
