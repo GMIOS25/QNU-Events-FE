@@ -120,3 +120,24 @@ export async function fetchHistory(params?: HistoryFilterParams): Promise<Page<H
   const qs = query.toString();
   return apiClient<Page<HistoryItem>>(`/api/v1/me/history${qs ? `?${qs}` : ''}`);
 }
+
+export const HISTORY_SUMMARY_PAGE_SIZE = 100;
+
+/**
+ * Tải toàn bộ lịch sử của sinh viên bằng cách duyệt lần lượt từng trang (không cắt cứng số dòng).
+ * Dùng cho KPI tổng quan vì BE chưa có endpoint tổng hợp (QE-58).
+ */
+export async function fetchAllHistory(pageSize = HISTORY_SUMMARY_PAGE_SIZE): Promise<HistoryItem[]> {
+  const items: HistoryItem[] = [];
+  let page = 0;
+  let totalPages = 1;
+  while (page < totalPages) {
+    const result = await fetchHistory({ page, size: pageSize });
+    items.push(...result.content);
+    totalPages = result.totalPages;
+    // Phòng trường hợp server trả trang rỗng bất thường: dừng để không lặp vô hạn.
+    if (result.content.length === 0) break;
+    page += 1;
+  }
+  return items;
+}

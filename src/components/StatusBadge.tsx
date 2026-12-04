@@ -9,6 +9,8 @@ export type StatusType =
   | 'WAITING_LIST'
   | 'NO_SHOW'
   | 'ACCEPTED'
+  | 'PENDING'
+  | 'REJECTED'
   | 'NOT_CHECKED_IN'
   | 'ATTENDED'
   | 'ABSENT'
@@ -73,6 +75,21 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
       bg: 'bg-emerald-50',
       text: 'text-emerald-800',
       border: 'border-emerald-200',
+    },
+    // Trạng thái điểm danh chờ BCS duyệt minh chứng: KHÔNG được trình bày như đã điểm danh (REQ-REV-009)
+    PENDING: {
+      label: 'Chờ duyệt',
+      icon: <Clock className="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />,
+      bg: 'bg-sky-50',
+      text: 'text-sky-800',
+      border: 'border-sky-200',
+    },
+    REJECTED: {
+      label: 'Bị từ chối',
+      icon: <XCircle className="w-3.5 h-3.5 text-red-600" aria-hidden="true" />,
+      bg: 'bg-red-50',
+      text: 'text-red-800',
+      border: 'border-red-200',
     },
     NOT_CHECKED_IN: {
       label: 'Chưa điểm danh',
