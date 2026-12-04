@@ -34,6 +34,8 @@ export interface EventUpsert {
   version?: number;
 }
 
+export type RegistrationStatus = 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
+
 export interface EventSummary {
   id: string;
   title: string;
@@ -44,8 +46,9 @@ export interface EventSummary {
   registeredCount: number;
   remainingQuota: number;
   registrationOpen: boolean;
+  registrationClosedEarly?: boolean;
   attendanceOpen: boolean;
-  myRegistrationStatus?: 'REGISTERED' | 'CANCELLED' | null;
+  myRegistrationStatus?: RegistrationStatus | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -102,13 +105,20 @@ export interface Page<T> {
 
 export interface RegistrationResponse {
   id: string;
-  status: string;
+  status: RegistrationStatus | string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
   alreadyRegistered: boolean;
 }
 
 export interface MyRegistrationResponse {
   id: string;
-  status: string;
+  status: RegistrationStatus | string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
+  waitingAt?: string | null;
   registeredAt: string;
 }
 
@@ -163,7 +173,7 @@ export interface HistoryItem {
   startAt: string;
   location: string;
   // Khớp CHECK constraint của bảng registrations (V1); WAITING_LIST/NO_SHOW dùng từ Sprint 2.
-  registrationStatus: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
+  registrationStatus: RegistrationStatus;
   registeredAt: string;
   attendanceStatus: 'NOT_CHECKED_IN' | 'ACCEPTED';
   attendanceAt?: string;

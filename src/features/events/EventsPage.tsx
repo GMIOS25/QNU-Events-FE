@@ -211,6 +211,8 @@ export const EventsPage: React.FC = () => {
                 <div className="bg-slate-50/70 border-t border-slate-100 px-6 py-3 flex items-center justify-between">
                   {evt.myRegistrationStatus === 'REGISTERED' ? (
                     <span className="text-xs font-semibold text-emerald-700">✓ Bạn đã giữ chỗ</span>
+                  ) : evt.myRegistrationStatus === 'WAITING_LIST' ? (
+                    <span className="text-xs font-semibold text-violet-700">⏳ Đang trong danh sách chờ</span>
                   ) : evt.registrationOpen && evt.remainingQuota > 0 ? (
                     <span className="text-xs font-medium text-blue-600">Đang mở đăng ký</span>
                   ) : (
