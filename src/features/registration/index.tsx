@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchMyRegistration, registerEvent } from '../../api/events';
 import { useAuth } from '../auth/AuthContext';
@@ -7,7 +7,8 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { CheckCircle2, Ticket, Users, AlertCircle, Clock } from 'lucide-react';
 import { formatDateTime } from '../../lib/time';
-import type { EventDetail } from '../events/types';
+import { createIdempotencyKey } from '../../lib/idempotency';
+import type { EventDetail, MyRegistrationResponse } from '../events/types';
 
 export interface RegistrationSlotProps {
   eventId: string;
@@ -15,11 +16,23 @@ export interface RegistrationSlotProps {
   onRegistered?: () => void;
 }
 
+function isRegistrationDeadlinePassed(deadline?: string): boolean {
+  if (!deadline) return false;
+  const ms = Date.parse(deadline);
+  if (Number.isNaN(ms)) return false;
+  return Date.now() > ms;
+}
+
 export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, event, onRegistered }) => {
   const { hasRole } = useAuth();
   const isStudent = hasRole('STUDENT');
   const queryClient = useQueryClient();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const pendingIdempotencyKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    pendingIdempotencyKeyRef.current = null;
+  }, [eventId]);
 
   const { data: registration, isLoading: isLoadingReg } = useQuery({
     queryKey: ['my-registration', eventId],
@@ -29,37 +42,81 @@ export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, eve
   });
 
   const registerMutation = useMutation({
-    mutationFn: () => registerEvent(eventId),
-    onSuccess: () => {
+    mutationFn: () => {
+      if (!pendingIdempotencyKeyRef.current) {
+        pendingIdempotencyKeyRef.current = createIdempotencyKey();
+      }
+      return registerEvent(eventId, pendingIdempotencyKeyRef.current);
+    },
+    onSuccess: (data) => {
+      pendingIdempotencyKeyRef.current = null;
       setErrorMessage(null);
+      queryClient.setQueryData<MyRegistrationResponse>(['my-registration', eventId], (prev) => ({
+        id: data.id,
+        status: data.status,
+        poolId: data.poolId ?? null,
+        waitOrder: data.waitOrder ?? null,
+        waitPosition: data.waitPosition ?? null,
+        waitingAt: data.status === 'WAITING_LIST' ? (prev?.waitingAt ?? new Date().toISOString()) : null,
+        registeredAt: prev?.registeredAt ?? new Date().toISOString(),
+      }));
       queryClient.invalidateQueries({ queryKey: ['my-registration', eventId] });
       queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
       queryClient.invalidateQueries({ queryKey: ['history'] });
       if (onRegistered) onRegistered();
     },
     onError: (err: any) => {
+      const httpStatus = typeof err?.status === 'number' ? err.status : undefined;
+      if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
+        pendingIdempotencyKeyRef.current = null;
+      }
+
       const code = err?.apiError?.code || err?.message;
       let msg = err?.apiError?.message || 'Không thể đăng ký tham gia sự kiện.';
-      if (code === 'CAPACITY_FULL') {
-        msg = 'Sự kiện đã hết suất tham gia.';
+      if (code === 'STUDENT_PENALIZED') {
+        msg = 'Tài khoản của bạn đang bị hạn chế đăng ký do vắng mặt (no-show) ở sự kiện trước.';
       } else if (code === 'REGISTRATION_CLOSED') {
-        msg = 'Đã hết thời hạn đăng ký tham gia sự kiện.';
+        msg = 'Đã hết thời hạn đăng ký hoặc Ban tổ chức đã đóng đăng ký sự kiện.';
       } else if (code === 'NOT_IN_AUDIENCE') {
         msg = 'Sự kiện không áp dụng cho lớp của bạn.';
       } else if (code === 'EVENT_NOT_PUBLISHED') {
         msg = 'Sự kiện chưa được công bố.';
+      } else if (code === 'VALIDATION_FAILED') {
+        msg = err?.apiError?.message || 'Yêu cầu đăng ký không hợp lệ.';
+      } else if (code === 'FORBIDDEN') {
+        msg = err?.apiError?.message || 'Tài khoản của bạn không có quyền đăng ký sự kiện này.';
+      } else if (code === 'CAPACITY_FULL') {
+        msg = 'Sự kiện đã hết suất tham gia.';
       }
       setErrorMessage(msg);
     },
   });
 
   const isRegistered = registration?.status === 'REGISTERED';
+  const isWaitingList = registration?.status === 'WAITING_LIST';
+  const isNoShow = registration?.status === 'NO_SHOW';
+  const waitDisplayOrder = registration?.waitPosition ?? registration?.waitOrder ?? null;
+  const waitJoinedAt = registration?.waitingAt ?? registration?.registeredAt;
+
   const isPublished = !event || event.status === 'PUBLISHED';
   const isEligible = event?.eligible !== false;
+  const isClosedEarly = event?.registrationClosedEarly === true;
   const isRegistrationOpen = event?.registrationOpen ?? false;
+  const isDeadlinePassed = isRegistrationDeadlinePassed(event?.registrationDeadline);
   const remainingQuota = event?.remainingQuota ?? 0;
   const quotaTotal = event?.quotaTotal ?? 0;
   const registeredCount = event?.registeredCount ?? 0;
+
+  const canRegisterSeat =
+    isPublished && isEligible && !isClosedEarly && isRegistrationOpen && remainingQuota > 0;
+  const canJoinWaitlist =
+    Boolean(event) &&
+    isPublished &&
+    isEligible &&
+    !isClosedEarly &&
+    remainingQuota === 0 &&
+    (isRegistrationOpen || !isDeadlinePassed);
 
   return (
     <div className="bg-slate-50 rounded-xl border border-slate-200 p-5">
@@ -79,6 +136,8 @@ export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, eve
         </div>
 
         {isRegistered && <StatusBadge status="REGISTERED" />}
+        {isWaitingList && <StatusBadge status="WAITING_LIST" />}
+        {isNoShow && <StatusBadge status="NO_SHOW" />}
       </div>
 
       {/* Quota Progress Bar */}
@@ -115,9 +174,37 @@ export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, eve
                 )}
               </div>
             </div>
+          ) : isWaitingList ? (
+            <div
+              data-testid="waitlist-status-panel"
+              className="flex items-start gap-3 bg-violet-50 border border-violet-200 text-violet-900 rounded-lg p-3.5 text-sm"
+            >
+              <Clock className="w-5 h-5 text-violet-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium">Bạn đang ở trong danh sách chờ</p>
+                  {waitDisplayOrder !== null && (
+                    <span
+                      data-testid="waitlist-position-badge"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 border border-violet-300"
+                    >
+                      Vị trí hàng chờ: #{waitDisplayOrder}
+                    </span>
+                  )}
+                </div>
+                {waitJoinedAt && (
+                  <p className="text-xs text-violet-800">
+                    Vào danh sách chờ lúc: {formatDateTime(waitJoinedAt)}
+                  </p>
+                )}
+                <p className="text-xs text-violet-700">
+                  Hệ thống sẽ tự động đôn suất theo thứ tự FIFO nếu có sinh viên hủy đăng ký trước thời hạn.
+                </p>
+              </div>
+            </div>
           ) : (
             <div>
-              {isRegistrationOpen && remainingQuota > 0 && isEligible ? (
+              {canRegisterSeat ? (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs text-slate-500 flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-slate-400" />
@@ -132,6 +219,26 @@ export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, eve
                     Đăng ký giữ chỗ
                   </Button>
                 </div>
+              ) : canJoinWaitlist ? (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-violet-700">
+                      Sự kiện đã hết suất chính thức. Bạn có thể đăng ký vào danh sách chờ theo thứ tự FIFO.
+                    </p>
+                    <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-slate-400" />
+                      <span>Hạn đăng ký: {event?.registrationDeadline ? formatDateTime(event.registrationDeadline) : 'Đang mở'}</span>
+                    </div>
+                  </div>
+                  <Button
+                    variant="primary"
+                    loading={registerMutation.isPending || isLoadingReg}
+                    onClick={() => registerMutation.mutate()}
+                    icon={<Clock className="w-4 h-4" />}
+                  >
+                    Đăng ký danh sách chờ
+                  </Button>
+                </div>
               ) : (
                 <div className="flex items-center gap-2 bg-slate-100 border border-slate-200 text-slate-600 rounded-lg p-3 text-sm">
                   <AlertCircle className="w-4 h-4 text-slate-400 shrink-0" />
@@ -142,8 +249,8 @@ export const RegistrationSlot: React.FC<RegistrationSlotProps> = ({ eventId, eve
                         ? 'Sự kiện không áp dụng cho lớp của bạn.'
                         : !isPublished
                           ? 'Sự kiện chưa được công bố hoặc đã hủy.'
-                          : remainingQuota === 0
-                            ? 'Sự kiện đã hết suất tham gia.'
+                          : isClosedEarly || isDeadlinePassed
+                            ? 'Đã hết thời hạn đăng ký sự kiện.'
                             : 'Đã hết thời hạn đăng ký sự kiện.'}
                   </span>
                 </div>
