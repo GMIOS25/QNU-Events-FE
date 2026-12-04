@@ -25,6 +25,7 @@ export interface ProxyEvidenceUploaderProps {
   pendingSubmission?: PendingProxySubmission | null;
   onPendingSubmissionChange?: (next: PendingProxySubmission | null) => void;
   onSubmitted?: (response: ProxyEvidenceCheckInResponse, studentCode: string) => void;
+  onResetSubmitted?: () => void;
 }
 
 export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
@@ -34,6 +35,7 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
   pendingSubmission,
   onPendingSubmissionChange,
   onSubmitted,
+  onResetSubmitted,
 }) => {
   const codeInputId = useId();
   const codeErrorId = `${codeInputId}-error`;
@@ -55,8 +57,13 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
 
   const [studentCode, setStudentCode] = useState(() => activePendingSubmission?.studentCode ?? '');
   const [selectedFile, setSelectedFile] = useState<File | null>(() => activePendingSubmission?.file ?? null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const previewUrlRef = useRef<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(() => {
+    const initialFile = activePendingSubmission?.file ?? null;
+    if (initialFile && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      return URL.createObjectURL(initialFile);
+    }
+    return null;
+  });
   const selectionSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const [isValidatingFile, setIsValidatingFile] = useState(false);
@@ -71,28 +78,26 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
   const allowNewSubmission = !disabled && (canCreateNew ?? true);
 
   const replacePreviewUrl = (nextFile: File | null) => {
-    if (previewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(previewUrlRef.current);
-      previewUrlRef.current = null;
-    }
     if (nextFile && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-      const nextUrl = URL.createObjectURL(nextFile);
-      previewUrlRef.current = nextUrl;
-      setPreviewUrl(nextUrl);
+      setPreviewUrl(URL.createObjectURL(nextFile));
     } else {
       setPreviewUrl(null);
     }
   };
 
   useEffect(() => {
+    return () => {
+      if (previewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       selectionSeqRef.current += 1;
-      if (previewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
     };
   }, []);
 
@@ -225,6 +230,7 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
     setSubmitError(null);
     updatePendingSubmission(null);
     setSubmittedSummary(null);
+    onResetSubmitted?.();
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -341,6 +347,19 @@ export const ProxyEvidenceUploader: React.FC<ProxyEvidenceUploaderProps> = ({
           <span>
             Đã hết hạn nộp minh chứng mới. Bạn vẫn có thể bấm <strong>“Gửi lại yêu cầu trước”</strong> cho MSSV{' '}
             <strong>{activePendingSubmission.studentCode}</strong> để kiểm tra kết quả yêu cầu đã gửi mà không tạo trùng hồ sơ.
+          </span>
+        </div>
+      )}
+
+      {activePendingSubmission && allowNewSubmission && !uploadMutation.isPending && !submitError && (
+        <div
+          data-testid="proxy-pending-retry-notice"
+          className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3 text-xs"
+        >
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            Yêu cầu nộp minh chứng hộ cho MSSV <strong>{activePendingSubmission.studentCode}</strong> trước đó chưa nhận được phản hồi. Bấm{' '}
+            <strong>“Gửi lại yêu cầu trước”</strong> để thử lại an toàn mà không tạo trùng hồ sơ.
           </span>
         </div>
       )}

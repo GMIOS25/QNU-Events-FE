@@ -594,6 +594,7 @@ describe('AttendanceSlot Component (QE-54 3-attempt limit & confirmation counter
     fireEvent.click(screen.getByRole('button', { name: /Điểm danh hộ cho bạn/i }));
     expect(screen.getByTestId('proxy-student-code-input')).toHaveValue('4901040002');
     expect(screen.getByTestId('proxy-preview-card')).toHaveTextContent('friend.jpg');
+    expect(screen.getByTestId('proxy-pending-retry-notice')).toBeInTheDocument();
 
     fireEvent.submit(screen.getByTestId('proxy-evidence-uploader'));
     expect(submitSpy).toHaveBeenCalledTimes(1);
@@ -686,5 +687,25 @@ describe('AttendanceSlot Component (QE-54 3-attempt limit & confirmation counter
     });
     expect(submitSpy).toHaveBeenCalledTimes(2);
     expect(submitSpy.mock.calls[1][3]).toBe(submitSpy.mock.calls[0][3]);
+  });
+
+  it('19. Khi đồng hồ trình duyệt chậm hơn attendanceOpenAt nhưng server trả attendanceOpen=true, mục Điểm danh hộ vẫn mở (R9 clock skew)', () => {
+    const futureOpen = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+    const futureClose = new Date(Date.now() + 65 * 60 * 1000).toISOString();
+    renderWithProviders(
+      <AttendanceSlot
+        eventId="evt-101"
+        event={{
+          ...mockEvent,
+          attendanceOpen: true,
+          attendanceOpenAt: futureOpen,
+          attendanceCloseAt: futureClose,
+          myRegistrationStatus: 'REGISTERED',
+        }}
+      />
+    );
+
+    expect(screen.getByTestId('proxy-attendance-section')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Điểm danh hộ cho bạn/i })).toBeEnabled();
   });
 });

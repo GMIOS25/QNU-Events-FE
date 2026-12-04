@@ -86,6 +86,9 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const markProxySubmitted = useCallback(() => {
     setHasSubmittedProxyByEvent((prev) => ({ ...prev, [eventId]: true }));
   }, [eventId]);
+  const clearProxySubmitted = useCallback(() => {
+    setHasSubmittedProxyByEvent((prev) => ({ ...prev, [eventId]: false }));
+  }, [eventId]);
   const isSubmitterRegistered = event?.myRegistrationStatus === 'REGISTERED';
   const [localPendingEvidence, setLocalPendingEvidence] = useState<{
     evidenceId: string;
@@ -172,11 +175,12 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   })();
 
   const isWithinEvidenceDeadline = (() => {
-    if (!event?.attendanceOpenAt || !effectiveEvidenceDeadlineIso) return false;
+    if (!event?.attendanceOpenAt || !effectiveEvidenceDeadlineIso) return Boolean(event?.attendanceOpen);
     const openMs = Date.parse(event.attendanceOpenAt);
     const deadlineMs = Date.parse(effectiveEvidenceDeadlineIso);
-    if (Number.isNaN(openMs) || Number.isNaN(deadlineMs)) return false;
-    return nowMs >= openMs && nowMs <= deadlineMs;
+    if (Number.isNaN(openMs) || Number.isNaN(deadlineMs)) return Boolean(event?.attendanceOpen);
+    if (nowMs > deadlineMs) return false;
+    return nowMs >= openMs || Boolean(event?.attendanceOpen);
   })();
   const isEvidenceWindowOpen = Boolean(event?.attendanceOpen) || isWithinEvidenceDeadline;
 
@@ -816,7 +820,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
         </div>
       )}
 
-      {/* Kênh nộp minh chứng hộ cho bạn cùng sự kiện (QE-19) — giữ retry & xác nhận kết quả kể cả khi đóng form hoặc vừa hết hạn */}
+      {/* Kênh nộp minh chứng hộ cho bạn cùng sự kiện (QE-19) — tôn trọng attendanceOpen khi đồng hồ chậm trước giờ mở, vẫn khóa khi quá evidenceDeadline & giữ retry/kết quả */}
       {(isWithinEvidenceDeadline || Boolean(pendingProxySubmission) || hasSubmittedProxy) && (
         <div
           className="border-t border-slate-200 mt-4 pt-4 space-y-3"
@@ -871,6 +875,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                     pendingSubmission={pendingProxySubmission}
                     onPendingSubmissionChange={setPendingProxySubmission}
                     onSubmitted={markProxySubmitted}
+                    onResetSubmitted={clearProxySubmitted}
                   />
                 </div>
               )}
