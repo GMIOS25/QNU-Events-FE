@@ -122,4 +122,40 @@ describe('EventQrPage (QE-42 / QE-144)', () => {
       expect(qrSpy).toHaveBeenCalledTimes(2);
     });
   });
+
+  it('Dọn sạch setInterval 1s ngay khi /qr chuyển từ 200 OK sang lỗi 409 dù qrData cũ vẫn nằm trong cache', async () => {
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    vi.spyOn(eventsApi, 'fetchEvent').mockResolvedValueOnce({
+      ...mockEvent,
+      attendanceOpen: true,
+    });
+    vi.spyOn(eventsApi, 'fetchEventQr')
+      .mockResolvedValueOnce({
+        token: 'qr1.evt-qr-1.100.validsig',
+        epoch: 100,
+        validUntil: new Date(Date.now() + 8000).toISOString(),
+        rotationSeconds: 10,
+        serverTime: new Date().toISOString(),
+      })
+      .mockRejectedValueOnce(
+        new ApiErrorException(409, {
+          code: 'ATTENDANCE_NOT_OPEN',
+          message: 'Đã hết thời gian điểm danh.',
+        })
+      );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText(/Epoch #100/i)).toBeInTheDocument();
+    });
+    const clearCountBeforeError = clearIntervalSpy.mock.calls.length;
+
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới ngay/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('qr-status-stopped')).toBeInTheDocument();
+    });
+    expect(clearIntervalSpy.mock.calls.length).toBeGreaterThan(clearCountBeforeError);
+  });
 });

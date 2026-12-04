@@ -78,6 +78,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   onSubmitted,
 }) => {
   const inputId = useId();
+  const errorId = `${inputId}-error`;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queryClient = useQueryClient();
 
@@ -221,20 +222,24 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     }
   };
 
+  const handleRetryPrevious = () => {
+    if (disabled || isValidatingFile || uploadMutation.isPending || !pendingSubmission) return;
+    setSubmitError(null);
+    uploadMutation.mutate(pendingSubmission);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (pendingSubmission) {
+      handleRetryPrevious();
+      return;
+    }
     if (disabled || isValidatingFile || uploadMutation.isPending || !selectedFile) return;
     setSubmitError(null);
     uploadMutation.mutate({
       file: selectedFile,
       idempotencyKey: createIdempotencyKey(),
     });
-  };
-
-  const handleRetryPrevious = () => {
-    if (disabled || isValidatingFile || uploadMutation.isPending || !pendingSubmission) return;
-    setSubmitError(null);
-    uploadMutation.mutate(pendingSubmission);
   };
 
   return (
@@ -266,6 +271,8 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
           type="file"
           accept="image/jpeg,image/png"
           disabled={disabled || uploadMutation.isPending}
+          aria-invalid={Boolean(fieldError)}
+          aria-describedby={fieldError ? errorId : undefined}
           onChange={(e) => {
             const file = e.target.files?.[0] ?? null;
             void handleFileSelected(file);
@@ -276,6 +283,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
         {fieldError && (
           <p
+            id={errorId}
             role="alert"
             data-testid="evidence-field-error"
             className="mt-1.5 text-xs font-medium text-rose-600"
