@@ -416,4 +416,66 @@ describe('ImageUploader (QE-42 / QE-144)', () => {
     });
     expect(submitSpy.mock.calls[0][1].name).toBe('fast-B.jpg');
   });
+
+  it('14. Submit trực tiếp form (nhấn Enter) khi đang có pendingSubmission vẫn tái sử dụng đúng Idempotency-Key cũ', async () => {
+    const submitSpy = vi
+      .spyOn(eventsApi, 'submitEvidence')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        attendanceId: 'att-enter-retry',
+        evidenceId: 'ev-enter-retry',
+        status: 'PENDING',
+      });
+
+    renderWithQueryClient(<ImageUploader eventId="evt-enter-retry" />);
+
+    fireEvent.change(screen.getByTestId('evidence-file-input'), {
+      target: { files: [makeFakeJpegFile('enter-retry.jpg')] },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Nộp ảnh minh chứng/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Nộp ảnh minh chứng/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i })).toBeEnabled();
+    });
+
+    // Submit form trực tiếp thay vì click nút Retry -> vẫn phải dùng lại đúng key cũ
+    fireEvent.submit(screen.getByTestId('evidence-uploader'));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(submitSpy.mock.calls[1][2]).toBe(submitSpy.mock.calls[0][2]);
+  });
+
+  it('15. Input file gắn aria-invalid và aria-describedby trỏ tới thông báo lỗi fieldError (A11y)', async () => {
+    renderWithQueryClient(<ImageUploader eventId="evt-a11y" />);
+    const input = screen.getByTestId('evidence-file-input');
+
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(input).not.toHaveAttribute('aria-describedby');
+
+    const badFile = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], 'fake.jpg', {
+      type: 'image/jpeg',
+    });
+    fireEvent.change(input, { target: { files: [badFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-field-error')).toBeInTheDocument();
+    });
+    const errorEl = screen.getByTestId('evidence-field-error');
+    expect(errorEl.id).toBeTruthy();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAttribute('aria-describedby', errorEl.id);
+
+    // Chọn ảnh hợp lệ -> xóa aria-invalid & aria-describedby
+    fireEvent.change(input, { target: { files: [makeFakeJpegFile('good.jpg')] } });
+    await waitFor(() => {
+      expect(screen.queryByTestId('evidence-field-error')).not.toBeInTheDocument();
+    });
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(input).not.toHaveAttribute('aria-describedby');
+  });
 });

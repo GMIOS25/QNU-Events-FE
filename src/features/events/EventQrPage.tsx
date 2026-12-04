@@ -46,14 +46,14 @@ export const EventQrPage: React.FC = () => {
     },
   });
 
-  // Chỉ cập nhật mốc thời gian trong callback của interval (tránh setState đồng bộ trong effect)
+  // Chỉ cập nhật mốc thời gian trong callback của interval và dừng ngay khi /qr báo lỗi (tránh tick ngầm từ cache cũ)
   useEffect(() => {
-    if (!qrData) return;
+    if (!qrData || qrError) return;
     const interval = setInterval(() => {
       setTickNowMs(Date.now());
     }, 1000);
     return () => clearInterval(interval);
-  }, [qrData]);
+  }, [qrData, qrError]);
 
   // Đồng bộ đếm ngược theo validUntil/serverTime thực tế từ máy chủ (BUG-09)
   const countdown = (() => {
