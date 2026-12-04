@@ -100,6 +100,28 @@ describe('EventsPage component [QE-31]', () => {
     expect(screen.getByText('✓ Bạn đã giữ chỗ')).toBeInTheDocument();
   });
 
+  it('renders WAITING_LIST status label on event card footer [QE-126]', async () => {
+    const waitlistEvent: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-wait',
+      title: 'Workshop Cloud Native',
+      myRegistrationStatus: 'WAITING_LIST',
+    };
+    const pageResponse: Page<EventSummary> = {
+      content: [waitlistEvent],
+      totalElements: 1,
+      totalPages: 1,
+      size: 12,
+      number: 0,
+    };
+    vi.mocked(eventsApi.fetchEvents).mockResolvedValueOnce(pageResponse);
+
+    renderEventsPage();
+
+    expect(await screen.findByText('Workshop Cloud Native')).toBeInTheDocument();
+    expect(screen.getByText('⏳ Đang trong danh sách chờ')).toBeInTheDocument();
+  });
+
   it('filters events by activityType and resets filters (AC3)', async () => {
     const pageResponse: Page<EventSummary> = {
       content: [mockEvents[0]],

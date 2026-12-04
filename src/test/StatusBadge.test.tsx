@@ -17,5 +17,10 @@ describe('StatusBadge component', () => {
     render(<StatusBadge status="REGISTERED" />);
     expect(screen.getByText('Đã đăng ký')).toBeInTheDocument();
   });
+
+  it('renders status text for WAITING_LIST', () => {
+    render(<StatusBadge status="WAITING_LIST" />);
+    expect(screen.getByText('Danh sách chờ')).toBeInTheDocument();
+  });
 });
 
