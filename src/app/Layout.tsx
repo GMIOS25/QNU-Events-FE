@@ -142,6 +142,11 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               <Link to="/review" onClick={onNavigate} className={navLinkClass(isReviewActive)}>
                 <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Duyệt minh chứng</span>
+              </Link>
+            </div>
+          </div>
+        )}
+
         {isAdmin && (
           <div>
             <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">

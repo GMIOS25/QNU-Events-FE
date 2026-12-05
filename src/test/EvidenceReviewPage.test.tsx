@@ -376,4 +376,75 @@ describe('EvidenceReviewPage (QE-43 / QE-150)', () => {
       });
     });
   });
+
+  it('10. Sau 409 VERSION_CONFLICT và refetch không còn hồ sơ trong danh sách PENDING, xóa hẳn hồ sơ cũ cùng nút duyệt và giữ thông báo xung đột', async () => {
+    vi.mocked(reviewApi.fetchReviewEvidences)
+      .mockResolvedValueOnce(makePage([pendingSelfItem]))
+      .mockResolvedValueOnce(makePage([]));
+    vi.mocked(reviewApi.approveEvidence).mockRejectedValue(
+      new ApiErrorException(409, {
+        code: 'VERSION_CONFLICT',
+        message: 'Hồ sơ minh chứng này đã được xử lý trước đó.',
+      })
+    );
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Phê duyệt \(ACCEPTED\)/i })).toBeInTheDocument();
+    });
+
+    // Click item explicitly to ensure selectedId was set before conflict
+    fireEvent.click(screen.getByRole('button', { name: /Trần Sinh Viên 1/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Phê duyệt \(ACCEPTED\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Không còn hồ sơ chờ duyệt')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: /Phê duyệt \(ACCEPTED\)/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/đã được người khác xử lý trước đó/i)).toBeInTheDocument();
+  });
+
+  it('11. Dropdown lọc sự kiện vẫn hiện sự kiện trích từ reviewPage.content ngay cả khi fetchEvents trả rỗng', async () => {
+    vi.mocked(eventsApi.fetchEvents).mockResolvedValue(makePage<EventSummary>([]));
+    const bcsAssignedClassItem: EvidenceReviewItem = {
+      ...pendingSelfItem,
+      eventId: 'evt-bcs-only',
+      eventTitle: 'Sự kiện lớp BCS được phân công riêng',
+    };
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([bcsAssignedClassItem]));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Sự kiện lớp BCS được phân công riêng' })).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Lọc theo sự kiện/i), {
+      target: { value: 'evt-bcs-only' },
+    });
+
+    await waitFor(() => {
+      expect(reviewApi.fetchReviewEvidences).toHaveBeenLastCalledWith({
+        eventId: 'evt-bcs-only',
+        status: 'PENDING',
+        page: 0,
+        size: 20,
+      });
+    });
+  });
+
+  it('12. Khi thẻ <img> kích hoạt onError do tệp ảnh hỏng, chuyển sang fallback kèm nút Tải lại ảnh', async () => {
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([pendingSelfItem]));
+
+    renderPage();
+
+    const img = await screen.findByRole('img', { name: /Trần Sinh Viên 1/i });
+    fireEvent.error(img);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-image-error')).toBeInTheDocument();
+      expect(screen.getByText(/tệp ảnh có thể bị hỏng/i)).toBeInTheDocument();
+    });
+  });
 });

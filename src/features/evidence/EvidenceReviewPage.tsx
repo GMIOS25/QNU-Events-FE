@@ -89,6 +89,7 @@ export const EvidenceReviewPage: React.FC = () => {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedSnapshot, setSelectedSnapshot] = useState<EvidenceReviewItem | null>(null);
+  const [pinnedEventOption, setPinnedEventOption] = useState<{ id: string; title: string } | null>(null);
 
   const [approveNote, setApproveNote] = useState<string>('');
   const [rejectReason, setRejectReason] = useState<string>('');
@@ -127,17 +128,32 @@ export const EvidenceReviewPage: React.FC = () => {
   const items = useMemo(() => reviewPage?.content ?? [], [reviewPage]);
   const totalElements = reviewPage?.totalElements ?? 0;
   const totalPages = reviewPage?.totalPages ?? 0;
-  const eventOptions = useMemo(() => eventsPage?.content ?? [], [eventsPage]);
+  const eventOptions = useMemo(() => {
+    const byId = new Map<string, { id: string; title: string }>();
+    for (const evt of eventsPage?.content ?? []) {
+      byId.set(evt.id, { id: evt.id, title: evt.title });
+    }
+    for (const item of items) {
+      if (!byId.has(item.eventId)) {
+        byId.set(item.eventId, { id: item.eventId, title: item.eventTitle });
+      }
+    }
+    if (pinnedEventOption && eventIdFilter === pinnedEventOption.id && !byId.has(pinnedEventOption.id)) {
+      byId.set(pinnedEventOption.id, pinnedEventOption);
+    }
+    return Array.from(byId.values());
+  }, [eventsPage, items, pinnedEventOption, eventIdFilter]);
 
   const selectedItem = useMemo<EvidenceReviewItem | null>(() => {
+    const decidedSnapshot =
+      selectedSnapshot && selectedSnapshot.reviewedAt != null ? selectedSnapshot : null;
     if (selectedId) {
       const fromList = items.find((item) => item.id === selectedId);
-      const snapshotMatches = selectedSnapshot && selectedSnapshot.id === selectedId;
-      if (snapshotMatches && (!fromList || (selectedSnapshot.reviewedAt && !fromList.reviewedAt))) {
-        return selectedSnapshot;
+      if (decidedSnapshot && decidedSnapshot.id === selectedId && (!fromList || !fromList.reviewedAt)) {
+        return decidedSnapshot;
       }
       if (fromList) return fromList;
-      if (snapshotMatches) return selectedSnapshot;
+      if (decidedSnapshot && decidedSnapshot.id === selectedId) return decidedSnapshot;
     }
     return items[0] ?? null;
   }, [items, selectedId, selectedSnapshot]);
@@ -152,7 +168,7 @@ export const EvidenceReviewPage: React.FC = () => {
 
   const handleSelectItem = (item: EvidenceReviewItem) => {
     setSelectedId(item.id);
-    setSelectedSnapshot(item);
+    setSelectedSnapshot(null);
     resetDecisionDraft();
   };
 
@@ -166,6 +182,31 @@ export const EvidenceReviewPage: React.FC = () => {
 
   const handleEventFilterChange = (nextEventId: string) => {
     setEventIdFilter(nextEventId);
+    setPinnedEventOption(
+      nextEventId ? (eventOptions.find((evt) => evt.id === nextEventId) ?? null) : null
+    );
+    setPage(0);
+    setSelectedId(null);
+    setSelectedSnapshot(null);
+    resetDecisionDraft();
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    setSelectedId(null);
+    setSelectedSnapshot(null);
+    resetDecisionDraft();
+  };
+
+  const handleRefresh = () => {
+    setSelectedSnapshot(null);
+    void refetch();
+  };
+
+  const handleResetFilters = () => {
+    setStatusFilter('PENDING');
+    setEventIdFilter('');
+    setPinnedEventOption(null);
     setPage(0);
     setSelectedId(null);
     setSelectedSnapshot(null);
@@ -186,6 +227,8 @@ export const EvidenceReviewPage: React.FC = () => {
       const resolved = resolveDecisionErrorMessage(err, 'Không thể phê duyệt minh chứng. Vui lòng thử lại.');
       setActionError(resolved);
       if (resolved.code === 'VERSION_CONFLICT' || resolved.code === 'ALREADY_CHECKED_IN') {
+        setSelectedId(null);
+        setSelectedSnapshot(null);
         void queryClient.invalidateQueries({ queryKey: ['review-evidences'] });
       }
     },
@@ -204,7 +247,9 @@ export const EvidenceReviewPage: React.FC = () => {
     onError: (err) => {
       const resolved = resolveDecisionErrorMessage(err, 'Không thể từ chối minh chứng. Vui lòng thử lại.');
       setActionError(resolved);
-      if (resolved.code === 'VERSION_CONFLICT') {
+      if (resolved.code === 'VERSION_CONFLICT' || resolved.code === 'ALREADY_CHECKED_IN') {
+        setSelectedId(null);
+        setSelectedSnapshot(null);
         void queryClient.invalidateQueries({ queryKey: ['review-evidences'] });
       }
     },
@@ -284,7 +329,7 @@ export const EvidenceReviewPage: React.FC = () => {
           size="sm"
           loading={isFetching && !isLoading}
           icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
-          onClick={() => void refetch()}
+          onClick={handleRefresh}
         >
           Làm mới
         </Button>
@@ -374,36 +419,41 @@ export const EvidenceReviewPage: React.FC = () => {
           <div className="lg:col-span-7 h-96 rounded-2xl bg-white border border-[#DCE5EE] p-6 animate-pulse" />
         </div>
       ) : !loadErrorMessage && items.length === 0 && !selectedItem ? (
-        <div className="bg-white rounded-2xl border border-[#DCE5EE]">
-          <EmptyState
-            icon={<FileCheck2 className="w-7 h-7" />}
-            title={
-              statusFilter === 'PENDING' && !eventIdFilter
-                ? 'Không còn hồ sơ chờ duyệt'
-                : 'Không có hồ sơ minh chứng phù hợp'
-            }
-            description={
-              statusFilter === 'PENDING' && !eventIdFilter
-                ? 'Tất cả minh chứng thuộc lớp bạn phụ trách đã được xử lý hoặc chưa có sinh viên nào nộp mới.'
-                : 'Thử thay đổi bộ lọc trạng thái hoặc sự kiện để xem các hồ sơ khác.'
-            }
-            action={
-              statusFilter !== 'PENDING' || eventIdFilter ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setStatusFilter('PENDING');
-                    setEventIdFilter('');
-                    setPage(0);
-                  }}
-                >
-                  Đặt lại bộ lọc
-                </Button>
-              ) : undefined
-            }
-          />
+        <div className="space-y-4">
+          {actionError && (
+            <ErrorBanner
+              message={actionError.message}
+              code={actionError.code}
+              onDismiss={() => setActionError(null)}
+            />
+          )}
+          <div className="bg-white rounded-2xl border border-[#DCE5EE]">
+            <EmptyState
+              icon={<FileCheck2 className="w-7 h-7" />}
+              title={
+                statusFilter === 'PENDING' && !eventIdFilter
+                  ? 'Không còn hồ sơ chờ duyệt'
+                  : 'Không có hồ sơ minh chứng phù hợp'
+              }
+              description={
+                statusFilter === 'PENDING' && !eventIdFilter
+                  ? 'Tất cả minh chứng thuộc lớp bạn phụ trách đã được xử lý hoặc chưa có sinh viên nào nộp mới.'
+                  : 'Thử thay đổi bộ lọc trạng thái hoặc sự kiện để xem các hồ sơ khác.'
+              }
+              action={
+                statusFilter !== 'PENDING' || eventIdFilter ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleResetFilters}
+                  >
+                    Đặt lại bộ lọc
+                  </Button>
+                ) : undefined
+              }
+            />
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -485,7 +535,7 @@ export const EvidenceReviewPage: React.FC = () => {
                   size="sm"
                   disabled={page === 0}
                   icon={<ChevronLeft className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  onClick={() => handlePageChange(Math.max(0, page - 1))}
                 >
                   Trước
                 </Button>
@@ -497,7 +547,7 @@ export const EvidenceReviewPage: React.FC = () => {
                   variant="outline"
                   size="sm"
                   disabled={page + 1 >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  onClick={() => handlePageChange(Math.min(totalPages - 1, page + 1))}
                 >
                   <span>Sau</span>
                   <ChevronRight className="w-4 h-4 ml-1" aria-hidden="true" />

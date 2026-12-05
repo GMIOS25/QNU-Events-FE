@@ -103,6 +103,10 @@ export const EvidencePreviewImage: React.FC<EvidencePreviewImageProps> = ({
             src={imageUrl}
             alt={`Ảnh minh chứng điểm danh của ${studentFullName}`}
             draggable={false}
+            onError={() => {
+              setImageUrl(null);
+              setErrorMessage('Không thể hiển thị ảnh minh chứng (tệp ảnh có thể bị hỏng).');
+            }}
             className="max-h-80 w-auto max-w-full rounded-lg object-contain border border-[#DCE5EE] bg-white"
           />
         ) : (
