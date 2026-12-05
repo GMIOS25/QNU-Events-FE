@@ -15,6 +15,7 @@ import {
   PanelLeft,
   ShieldCheck,
   GraduationCap,
+  ClipboardList,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -31,6 +32,7 @@ interface SidebarContentProps {
   isOwner: boolean;
   isStudent: boolean;
   isCvht: boolean;
+  isAdmin: boolean;
   pathname: string;
   onNavigate?: () => void;
   onLogoutAll: () => void;
@@ -41,6 +43,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   isOwner,
   isStudent,
   isCvht,
+  isAdmin,
   pathname,
   onNavigate,
   onLogoutAll,
@@ -51,6 +54,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
   const isHistoryActive = pathname === '/history';
+  const isAssignmentsActive = pathname === '/admin/assignments';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -65,7 +69,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       <div className="rounded-xl p-3.5 bg-[#E5F4FC]/70 border border-[#0789B7]/20">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-lg bg-[#0789B7] text-white flex items-center justify-center shrink-0">
-            {isOwner ? (
+            {isOwner || (!isCvht && isAdmin) ? (
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             ) : (
               <GraduationCap className="w-5 h-5" aria-hidden="true" />
@@ -77,7 +81,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 ? 'Không gian tổ chức sự kiện'
                 : isCvht
                   ? 'Không gian cố vấn học tập'
-                  : 'Không gian sinh viên'}
+                  : isAdmin
+                    ? 'Không gian quản trị hệ thống'
+                    : 'Không gian sinh viên'}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
@@ -120,6 +126,24 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             </div>
           </div>
         )}
+
+        {isAdmin && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              QUẢN TRỊ
+            </p>
+            <div className="space-y-1">
+              <Link
+                to="/admin/assignments"
+                onClick={onNavigate}
+                className={navLinkClass(isAssignmentsActive)}
+              >
+                <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Phân công BCS / CVHT</span>
+              </Link>
+            </div>
+          </div>
+        )}
       </nav>
 
       <div className="pt-3 border-t border-[#DCE5EE]">
@@ -153,6 +177,7 @@ export const Layout: React.FC = () => {
   const isOwner = hasRole('EVENT_OWNER');
   const isStudent = hasRole('STUDENT');
   const isCvht = hasRole('CVHT');
+  const isAdmin = hasRole('SYSTEM_ADMIN');
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -284,6 +309,7 @@ export const Layout: React.FC = () => {
               isOwner={isOwner}
               isStudent={isStudent}
               isCvht={isCvht}
+              isAdmin={isAdmin}
               pathname={location.pathname}
               onLogoutAll={() => {
                 setLogoutAllMode(true);
@@ -318,6 +344,7 @@ export const Layout: React.FC = () => {
                 isOwner={isOwner}
                 isStudent={isStudent}
                 isCvht={isCvht}
+                isAdmin={isAdmin}
                 pathname={location.pathname}
                 onNavigate={() => setMobileDrawerPath(null)}
                 onLogoutAll={() => {
