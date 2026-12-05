@@ -7,6 +7,8 @@ import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../lib/time';
+import { AppealModal } from '../appeal/AppealModal';
+import { canOpenNewAppeal } from '../appeal/appealRules';
 import {
   History,
   Award,
@@ -19,6 +21,7 @@ import {
   ChevronRight,
   RotateCcw,
   RefreshCw,
+  MessageSquareWarning,
 } from 'lucide-react';
 
 const ATTENDANCE_METHOD_LABELS: Record<HistoryItem['method'], string> = {
@@ -73,6 +76,9 @@ export const HistoryPage: React.FC = () => {
   const [activityType, setActivityType] = useState<string>('');
   const [debouncedActivityType, setDebouncedActivityType] = useState<string>('');
   const [page, setPage] = useState<number>(0);
+  const [appealItem, setAppealItem] = useState<HistoryItem | null>(null);
+  // Chỉ dùng để ẩn nút khiếu nại với sự kiện chưa bắt đầu; điều kiện thật do server kiểm tra.
+  const [nowMs] = useState(() => Date.now());
 
   // Debounce academicYear and activityType inputs (~350ms) to avoid firing API requests on every keystroke
   useEffect(() => {
@@ -429,6 +435,29 @@ export const HistoryPage: React.FC = () => {
                       </span>
                     )}
 
+                    {/* QE-156: khiếu nại vòng 1 / xem tiến trình & phúc khảo vòng 2 */}
+                    {item.appealStatus ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAppealItem(item)}
+                        icon={<MessageSquareWarning className="w-3.5 h-3.5" />}
+                      >
+                        Xem khiếu nại
+                      </Button>
+                    ) : (
+                      canOpenNewAppeal(item, nowMs) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setAppealItem(item)}
+                          icon={<MessageSquareWarning className="w-3.5 h-3.5" />}
+                        >
+                          Gửi khiếu nại
+                        </Button>
+                      )
+                    )}
+
                     <Link to={`/events/${item.eventId}`}>
                       <Button variant="ghost" size="sm">
                         Xem chi tiết
@@ -493,6 +522,8 @@ export const HistoryPage: React.FC = () => {
           }
         />
       )}
+
+      {appealItem && <AppealModal item={appealItem} onClose={() => setAppealItem(null)} />}
     </div>
   );
 };

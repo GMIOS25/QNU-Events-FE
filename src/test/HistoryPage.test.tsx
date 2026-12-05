@@ -4,7 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { HistoryPage } from '../features/history';
 import * as eventsApi from '../api/events';
+import * as appealsApi from '../api/appeals';
 import type { HistoryItem, Page } from '../features/events/types';
+
+vi.mock('../api/appeals', () => ({
+  fetchMyAppeals: vi.fn(),
+  submitAppeal: vi.fn(),
+  escalateAppeal: vi.fn(),
+}));
 
 vi.mock('../api/events', () => ({
   fetchHistory: vi.fn(),
@@ -389,5 +396,69 @@ describe('HistoryPage component', () => {
     expect(kpiValue('Đã đăng ký')).toBe('2'); // E1 + E2, bỏ E3 CANCELLED
     expect(kpiValue('Đã điểm danh')).toBe('1'); // chỉ E1 ACCEPTED
     expect(kpiValue('Điểm tích lũy')).toBe('+10 đ'); // không cộng PENDING (5) hay CANCELLED (7)
+  });
+
+  // ===================== QE-156: nút khiếu nại trên lịch sử =====================
+
+  it('[QE-156] shows "Gửi khiếu nại" only for started, not-accepted events without an appeal', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        { ...baseItem, eventId: 'past', title: 'Đã qua chưa điểm danh', startAt: '2026-01-01T00:00:00Z' },
+        { ...baseItem, eventId: 'ok', title: 'Đã điểm danh', startAt: '2026-01-01T00:00:00Z', attendanceStatus: 'ACCEPTED' },
+        { ...baseItem, eventId: 'future', title: 'Sắp diễn ra', startAt: '2999-01-01T00:00:00Z' },
+      ])
+    );
+
+    renderHistoryPage();
+    expect(await screen.findByText('Đã qua chưa điểm danh')).toBeInTheDocument();
+
+    expect(screen.getAllByRole('button', { name: 'Gửi khiếu nại' })).toHaveLength(1);
+  });
+
+  it('[QE-156] opens the appeal modal with the timeline for an existing appeal', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'appealed',
+          title: 'Sự kiện đang khiếu nại',
+          startAt: '2026-01-01T00:00:00Z',
+          appealStatus: 'PENDING',
+          appealRound: 1,
+        },
+      ])
+    );
+    vi.mocked(appealsApi.fetchMyAppeals).mockResolvedValue({
+      content: [
+        {
+          id: 'ap-1',
+          eventId: 'appealed',
+          eventTitle: 'Sự kiện đang khiếu nại',
+          round: 1,
+          category: 'ATTENDANCE_MISSING',
+          assignedRole: 'CVHT',
+          status: 'PENDING',
+          reason: 'Tôi có mặt nhưng quét lỗi',
+          t0At: '2026-01-01T00:00:00Z',
+          deadlineAt: '2026-01-06T16:59:59Z',
+          createdAt: '2026-01-02T00:00:00Z',
+          canEscalate: false,
+        },
+      ],
+      totalElements: 1,
+      totalPages: 1,
+      size: 10,
+      number: 0,
+    });
+
+    renderHistoryPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem khiếu nại' }));
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByTestId('appeal-r1-decision')).toHaveTextContent('Đang chờ xử lý');
+    expect(appealsApi.fetchMyAppeals).toHaveBeenCalledWith({ eventId: 'appealed', size: 10 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
