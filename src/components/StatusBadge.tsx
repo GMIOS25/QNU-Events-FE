@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Clock, XCircle, FileEdit, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Hourglass, XCircle, FileEdit, AlertCircle } from 'lucide-react';
 
 export type StatusType =
   | 'DRAFT'
@@ -79,10 +79,10 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
     // Trạng thái điểm danh chờ BCS duyệt minh chứng: KHÔNG được trình bày như đã điểm danh (REQ-REV-009)
     PENDING: {
       label: 'Chờ duyệt',
-      icon: <Clock className="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />,
-      bg: 'bg-sky-50',
-      text: 'text-sky-800',
-      border: 'border-sky-200',
+      icon: <Hourglass className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />,
+      bg: 'bg-amber-50',
+      text: 'text-amber-800',
+      border: 'border-amber-200',
     },
     REJECTED: {
       label: 'Bị từ chối',

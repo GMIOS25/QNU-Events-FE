@@ -15,6 +15,8 @@ import type {
   CheckInResponse,
   GpsCheckInRequest,
   GpsCheckInResponse,
+  EvidenceCheckInResponse,
+  ProxyEvidenceCheckInResponse,
   MyAttendanceResponse,
   HistoryItem,
   HistoryFilterParams,
@@ -99,6 +101,38 @@ export async function checkInGps(
     method: 'POST',
     idempotencyKey,
     body: JSON.stringify(payload),
+  });
+}
+
+export async function submitEvidence(
+  eventId: string,
+  file: File,
+  key?: string
+): Promise<EvidenceCheckInResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiClient<EvidenceCheckInResponse>(`/api/v1/events/${eventId}/attendance/evidence`, {
+    method: 'POST',
+    idempotencyKey,
+    body: formData,
+  });
+}
+
+export async function submitProxyEvidence(
+  eventId: string,
+  studentCode: string,
+  file: File,
+  key?: string
+): Promise<ProxyEvidenceCheckInResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const formData = new FormData();
+  formData.append('studentCode', studentCode.trim());
+  formData.append('file', file);
+  return apiClient<ProxyEvidenceCheckInResponse>(`/api/v1/events/${eventId}/attendance/proxy`, {
+    method: 'POST',
+    idempotencyKey,
+    body: formData,
   });
 }
 

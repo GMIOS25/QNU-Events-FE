@@ -11,7 +11,7 @@ export const COMMON_ACTIVITY_TYPES = [
 
 export type CommonActivityType = (typeof COMMON_ACTIVITY_TYPES)[number];
 
-export type AttendanceMethod = 'DYNAMIC_QR' | 'GPS';
+export type AttendanceMethod = 'DYNAMIC_QR' | 'GPS' | 'EVIDENCE';
 
 export interface EventAudienceClass {
   id: string;
@@ -50,7 +50,7 @@ export interface EventSummary {
   remainingQuota: number;
   registrationOpen: boolean;
   attendanceOpen: boolean;
-  myRegistrationStatus?: 'REGISTERED' | 'CANCELLED' | null;
+  myRegistrationStatus?: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -67,6 +67,7 @@ export interface EventDetail extends EventSummary {
   gpsLat?: number | null;
   gpsLng?: number | null;
   allowedRadiusMeters?: number | null;
+  evidenceDeadline?: string | null;
   ownerId: string;
   audienceClassIds: string[];
   audienceClasses?: EventAudienceClass[];
@@ -150,13 +151,30 @@ export interface GpsCheckInResponse {
   allowedRadiusMeters: number;
 }
 
+export interface EvidenceCheckInResponse {
+  attendanceId: string;
+  evidenceId: string;
+  status: string;
+}
+
+export interface ProxyEvidenceCheckInResponse {
+  attendanceId: string;
+  evidenceId: string;
+  status: string;
+  isProxy: boolean;
+}
+
 export interface MyAttendanceResponse {
-  status: 'ACCEPTED' | 'NOT_CHECKED_IN';
+  status: 'ACCEPTED' | 'PENDING' | 'REJECTED' | 'NOT_CHECKED_IN';
   acceptedAt?: string | null;
   attemptCount: number;
   maxAttempts: number;
   remainingAttempts: number;
   canRetry: boolean;
+  evidenceId?: string | null;
+  submittedAt?: string | null;
+  rejectionReason?: string | null;
+  isProxy?: boolean | null;
 }
 
 export interface AttendanceErrorDetails {
