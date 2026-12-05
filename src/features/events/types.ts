@@ -224,6 +224,9 @@ export interface HistoryItem {
   // Đơn khiếu nại mới nhất (ưu tiên Vòng 2 nếu đã phúc khảo).
   appealStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
   appealRound?: 1 | 2;
+  // QE-156: id bản ghi điểm danh mà attendanceStatus/evidenceStatus đang phản ánh; cần cho khiếu nại
+  // EVIDENCE_REJECTED. ĐANG CHỜ BE bổ sung vào HistoryItem — khi vắng mặt, FE ẩn loại khiếu nại này.
+  attendanceId?: string;
 }
 
 export type HistoryAttendanceStatus = 'NOT_CHECKED_IN' | 'PENDING' | 'ACCEPTED' | 'REJECTED';

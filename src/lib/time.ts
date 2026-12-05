@@ -55,3 +55,34 @@ export function toLocalDateTimeInput(isoString: string | undefined | null): stri
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+
+export interface Countdown {
+  expired: boolean;
+  /** Mili-giây còn lại (>= 0). */
+  remainingMs: number;
+  /** Ví dụ: "2 ngày 03:12:05" hoặc "03:12:05"; "Đã hết hạn" khi quá hạn. */
+  label: string;
+}
+
+/**
+ * Đếm ngược tới hạn chót do SERVER tính (deadlineAt / escalateDeadlineAt). FE chỉ hiển thị,
+ * không tự tính lại hạn (R9).
+ */
+export function getCountdown(deadline: string | Date | undefined | null, nowMs: number): Countdown {
+  const target = deadline ? (typeof deadline === 'string' ? new Date(deadline) : deadline) : null;
+  if (!target || isNaN(target.getTime())) {
+    return { expired: true, remainingMs: 0, label: '—' };
+  }
+  const remainingMs = target.getTime() - nowMs;
+  if (remainingMs <= 0) {
+    return { expired: true, remainingMs: 0, label: 'Đã hết hạn' };
+  }
+  const totalSeconds = Math.floor(remainingMs / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  const clock = `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+  return { expired: false, remainingMs, label: days > 0 ? `${days} ngày ${clock}` : clock };
+}
