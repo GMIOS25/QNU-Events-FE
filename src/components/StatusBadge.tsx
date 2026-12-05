@@ -76,6 +76,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
       text: 'text-emerald-800',
       border: 'border-emerald-200',
     },
+    // Trạng thái điểm danh chờ BCS duyệt minh chứng: KHÔNG được trình bày như đã điểm danh (REQ-REV-009)
     PENDING: {
       label: 'Chờ duyệt',
       icon: <Hourglass className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />,

@@ -207,11 +207,24 @@ export interface HistoryItem {
   // Khớp CHECK constraint của bảng registrations (V1); WAITING_LIST/NO_SHOW dùng từ Sprint 2.
   registrationStatus: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
   registeredAt: string;
-  attendanceStatus: 'NOT_CHECKED_IN' | 'ACCEPTED';
+  // Sprint 2 (QE-58): thêm PENDING | REJECTED. Ưu tiên bản ghi ACCEPTED; nếu chưa có thì lấy
+  // bản ghi PENDING/REJECTED mới nhất. NOT_CHECKED_IN = chưa có bản ghi điểm danh nào.
+  attendanceStatus: HistoryAttendanceStatus;
   attendanceAt?: string;
   // Khớp CHECK constraint của bảng attendances (V1).
   method: 'DYNAMIC_QR' | 'GPS' | 'EVIDENCE' | 'OFFLINE_QR' | 'OFFLINE_GPS' | 'PROXY_EVIDENCE';
   activityType: string;
   activityPoints: number;
+
+  // ---- Sprint 2 (QE-58): các trường TÙY CHỌN, vắng mặt trong JSON khi không có dữ liệu ----
+  // Minh chứng mới nhất của SV cho sự kiện.
+  evidenceStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  // Lý do BCS từ chối; chỉ có khi evidenceStatus = 'REJECTED'.
+  evidenceRejectionReason?: string;
+  // Đơn khiếu nại mới nhất (ưu tiên Vòng 2 nếu đã phúc khảo).
+  appealStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
+  appealRound?: 1 | 2;
 }
+
+export type HistoryAttendanceStatus = 'NOT_CHECKED_IN' | 'PENDING' | 'ACCEPTED' | 'REJECTED';
 
