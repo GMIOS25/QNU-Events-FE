@@ -8,6 +8,7 @@ import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { EventQrPage } from '../features/events/EventQrPage';
 import { HistoryPage } from '../features/history';
+import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 
 export const router = createBrowserRouter([
   {
@@ -55,6 +56,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['STUDENT']}>
             <HistoryPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'admin/assignments',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <ClassAssignmentsPage />
           </RequireRole>
         ),
       },
