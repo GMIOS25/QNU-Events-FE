@@ -86,3 +86,16 @@ export function getCountdown(deadline: string | Date | undefined | null, nowMs: 
   const clock = `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
   return { expired: false, remainingMs, label: days > 0 ? `${days} ngày ${clock}` : clock };
 }
+
+/** Thời gian đã trôi qua kể từ một mốc, dạng ngắn: "2 ngày 3 giờ", "5 giờ 10 phút", "8 phút". */
+export function formatElapsed(since: string | Date | undefined | null, nowMs: number): string {
+  const from = since ? (typeof since === 'string' ? new Date(since) : since) : null;
+  if (!from || isNaN(from.getTime())) return '—';
+  const totalMinutes = Math.max(0, Math.floor((nowMs - from.getTime()) / 60000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return `${days} ngày ${hours} giờ`;
+  if (hours > 0) return `${hours} giờ ${minutes} phút`;
+  return `${minutes} phút`;
+}

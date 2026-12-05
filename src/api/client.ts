@@ -32,6 +32,11 @@ export function setTokenProvider(provider: () => string | null) {
   tokenProvider = provider;
 }
 
+/** Token hiện tại (dùng cho request không đi qua apiClient, ví dụ tải tệp nhị phân). */
+export function getAccessToken(): string | null {
+  return tokenProvider ? tokenProvider() : null;
+}
+
 export function setOnUnauthorizedHandler(handler: UnauthorizedHandler) {
   onUnauthorizedHandler = handler;
 }

@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   GraduationCap,
   ClipboardList,
+  MessageSquareWarning,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -55,6 +56,8 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isCreateEventActive = pathname === '/events/new';
   const isHistoryActive = pathname === '/history';
   const isAssignmentsActive = pathname === '/admin/assignments';
+  const isAdvisorAppealsActive = pathname === '/advisor/appeals';
+  const isOwnerAppealsActive = pathname === '/owner/appeals';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -112,6 +115,28 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             )}
           </div>
         </div>
+
+        {(isCvht || isOwner) && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              KHIẾU NẠI
+            </p>
+            <div className="space-y-1">
+              {isCvht && (
+                <Link to="/advisor/appeals" onClick={onNavigate} className={navLinkClass(isAdvisorAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Khiếu nại vòng 1</span>
+                </Link>
+              )}
+              {isOwner && (
+                <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Phúc khảo & miễn no-show</span>
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
 
         {isStudent && (
           <div>
@@ -406,6 +431,18 @@ export const Layout: React.FC = () => {
           >
             <PlusCircle className="w-5 h-5" aria-hidden="true" />
             <span>Tạo mới</span>
+          </Link>
+        )}
+
+        {(isCvht || isOwner) && (
+          <Link
+            to={isCvht ? '/advisor/appeals' : '/owner/appeals'}
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname.endsWith('/appeals') ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>Khiếu nại</span>
           </Link>
         )}
 
