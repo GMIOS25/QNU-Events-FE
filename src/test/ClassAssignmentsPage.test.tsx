@@ -136,6 +136,39 @@ describe('ClassAssignmentsPage component', () => {
     ]);
   });
 
+  it('shows the page returned by the server when the requested page no longer has data', async () => {
+    let totalPages = 3;
+    vi.mocked(adminApi.fetchClassAssignments).mockImplementation(async (params) => {
+      if (params.page === 2 && totalPages === 3) {
+        totalPages = 2;
+        return { content: [], totalElements: 11, totalPages, size: 10, number: 2 };
+      }
+      return {
+        content: params.page === 0 ? bcsAssignments : [bcsAssignments[1]],
+        totalElements: totalPages === 3 ? 21 : 11,
+        totalPages,
+        size: 10,
+        number: params.page ?? 0,
+      };
+    });
+    renderPage();
+    await screen.findByText('ac4b5dbe…');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sau' }));
+    await waitFor(() => expect(paginationText()).toBe('Trang 2 / 3 (21 phân công)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sau' }));
+
+    await waitFor(() => expect(paginationText()).toBe('Trang 2 / 2 (11 phân công)'));
+    expect(screen.queryByText('ac4b5dbe…')).not.toBeInTheDocument();
+    expect(screen.getByText('8d57921a…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Trước' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Sau' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trước' }));
+
+    expect(await screen.findByText('ac4b5dbe…')).toBeInTheDocument();
+  });
+
   it('switches to the advisor list when the CVHT tab is selected', async () => {
     renderPage();
     await screen.findByText('ac4b5dbe…');

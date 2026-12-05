@@ -36,7 +36,7 @@ export const ClassAssignmentsPage: React.FC = () => {
   const { success, error } = useToast();
   const [type, setType] = useState<ClassAssignmentType>('BCS');
   const [classFilter, setClassFilter] = useState(FILTER_ALL);
-  const [page, setPage] = useState(0);
+  const [requestedPage, setRequestedPage] = useState(0);
   const [revokeTarget, setRevokeTarget] = useState<ClassAssignment | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -44,26 +44,28 @@ export const ClassAssignmentsPage: React.FC = () => {
   const classes: OrgClass[] = classesQuery.data ?? [];
 
   const assignmentsQuery = useQuery({
-    queryKey: ['class-assignments', type, classFilter, page],
-    queryFn: () =>
-      fetchClassAssignments({
+    queryKey: ['class-assignments', type, classFilter, requestedPage],
+    queryFn: async () => {
+      const params = {
         type,
         classId: classFilter === FILTER_ALL ? undefined : classFilter,
-        page,
         size: PAGE_SIZE,
-      }),
+      };
+      const result = await fetchClassAssignments({ ...params, page: requestedPage });
+      // Danh sách có thể ngắn đi (thu hồi từ máy khác) khiến trang đang xem hết dữ liệu.
+      if (requestedPage > 0 && requestedPage >= result.totalPages) {
+        return fetchClassAssignments({ ...params, page: Math.max(result.totalPages - 1, 0) });
+      }
+      return result;
+    },
   });
 
   const assignments = assignmentsQuery.data?.content ?? [];
   const totalPages = assignmentsQuery.data?.totalPages ?? 0;
   const totalElements = assignmentsQuery.data?.totalElements ?? 0;
+  // Trang đang hiển thị do máy chủ quyết định, có thể khác trang đã yêu cầu.
+  const page = assignmentsQuery.data?.number ?? requestedPage;
   const label = CLASS_ASSIGNMENT_TYPE_LABELS[type];
-
-  // Danh sách có thể ngắn đi (thu hồi từ máy khác) khiến trang hiện tại vượt quá số trang.
-  const lastPage = totalPages - 1;
-  if (lastPage >= 0 && page > lastPage) {
-    setPage(lastPage);
-  }
 
   const refreshList = () => queryClient.invalidateQueries({ queryKey: ['class-assignments'] });
 
@@ -86,7 +88,7 @@ export const ClassAssignmentsPage: React.FC = () => {
 
   const selectType = (nextType: ClassAssignmentType) => {
     setType(nextType);
-    setPage(0);
+    setRequestedPage(0);
     setRevokeTarget(null);
     setActionError(null);
   };
@@ -158,7 +160,7 @@ export const ClassAssignmentsPage: React.FC = () => {
           type={type}
           classes={classes}
           onAssigned={() => {
-            setPage(0);
+            setRequestedPage(0);
             refreshList();
           }}
         />
@@ -173,7 +175,7 @@ export const ClassAssignmentsPage: React.FC = () => {
               value={classFilter}
               onChange={(e) => {
                 setClassFilter(e.target.value);
-                setPage(0);
+                setRequestedPage(0);
               }}
               className={SELECT_CLASS}
             >
@@ -192,7 +194,7 @@ export const ClassAssignmentsPage: React.FC = () => {
               size="sm"
               onClick={() => {
                 setClassFilter(FILTER_ALL);
-                setPage(0);
+                setRequestedPage(0);
               }}
               icon={<RotateCcw className="w-3.5 h-3.5" />}
               className="shrink-0 text-slate-600 hover:text-slate-900"
@@ -281,7 +283,7 @@ export const ClassAssignmentsPage: React.FC = () => {
                     variant="outline"
                     size="sm"
                     disabled={page === 0}
-                    onClick={() => setPage((prev) => Math.max(0, prev - 1))}
+                    onClick={() => setRequestedPage(page - 1)}
                     icon={<ChevronLeft className="w-3.5 h-3.5" />}
                   >
                     Trước
@@ -290,7 +292,7 @@ export const ClassAssignmentsPage: React.FC = () => {
                     variant="outline"
                     size="sm"
                     disabled={page >= totalPages - 1}
-                    onClick={() => setPage((prev) => prev + 1)}
+                    onClick={() => setRequestedPage(page + 1)}
                     icon={<ChevronRight className="w-3.5 h-3.5" />}
                   >
                     Sau
@@ -309,7 +311,7 @@ export const ClassAssignmentsPage: React.FC = () => {
                 variant="secondary"
                 onClick={() => {
                   setClassFilter(FILTER_ALL);
-                  setPage(0);
+                  setRequestedPage(0);
                 }}
               >
                 Đặt lại bộ lọc
