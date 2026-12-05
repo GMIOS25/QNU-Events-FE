@@ -161,4 +161,27 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
     expect(calls[1].xsrf).toBe('csrf-secret-123');
     expect(calls[2].auth).toBe('Bearer fresh-rotated-token');
   });
+
+  it('omits Content-Type header when request body is FormData so browser sets multipart boundary (QE-42)', async () => {
+    let sentContentType: string | null = 'unset';
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      sentContentType = headers.get('Content-Type');
+      return new Response(JSON.stringify({ attendanceId: 'a1', evidenceId: 'e1', status: 'PENDING' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const formData = new FormData();
+    formData.append('file', new File([new Uint8Array([0xff, 0xd8, 0xff])], 'a.jpg', { type: 'image/jpeg' }));
+    const res = await apiClient<{ status: string }>('/api/v1/events/1/attendance/evidence', {
+      method: 'POST',
+      idempotencyKey: 'idem-form-1',
+      body: formData,
+    });
+
+    expect(res.status).toBe('PENDING');
+    expect(sentContentType).toBeNull();
+  });
 });

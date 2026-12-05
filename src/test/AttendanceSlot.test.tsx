@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AttendanceSlot } from '../features/attendance';
 import * as eventsApi from '../api/events';
 import { ApiErrorException } from '../api/client';
-import type { EventDetail } from '../features/events/types';
+import type { EventDetail, MyAttendanceResponse } from '../features/events/types';
 
 vi.mock('html5-qrcode', () => {
   return {
@@ -238,5 +238,246 @@ describe('AttendanceSlot Component (QE-54 3-attempt limit & confirmation counter
       expect(screen.getByText(/Điểm danh thành công!/i)).toBeInTheDocument();
     });
     expect(screen.queryByTestId('attempt-counter-badge')).not.toBeInTheDocument();
+  });
+
+  it('8. Tái sử dụng đúng Idempotency-Key khi retry QR sau lỗi mạng (QE-42 / QE-144)', async () => {
+    const checkInSpy = vi
+      .spyOn(eventsApi, 'checkInQr')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        status: 'ACCEPTED',
+        acceptedAt: '2026-11-20T08:05:00Z',
+      });
+
+    renderWithProviders(<AttendanceSlot eventId="evt-101" event={mockEvent} />);
+
+    const input = screen.getByPlaceholderText(/Dán chuỗi token dự phòng/i);
+    fireEvent.change(input, { target: { value: 'qr1.evt-101.100.sig' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Điểm danh thành công!/i)).toBeInTheDocument();
+    });
+    expect(checkInSpy).toHaveBeenCalledTimes(2);
+    expect(checkInSpy.mock.calls[0][1]).toBe('qr1.evt-101.100.sig');
+    expect(checkInSpy.mock.calls[0][2]).toBeTruthy();
+    expect(checkInSpy.mock.calls[0][2]).toBe(checkInSpy.mock.calls[1][2]);
+  });
+
+  it('9. Khôi phục trạng thái PENDING (amber, không xanh lá) sau F5 và tự mở khung Evidence dự phòng khi hết 3 lượt (QE-42)', async () => {
+    vi.spyOn(eventsApi, 'fetchMyAttendance').mockResolvedValueOnce({
+      status: 'PENDING',
+      acceptedAt: null,
+      attemptCount: 3,
+      maxAttempts: 3,
+      remainingAttempts: 0,
+      canRetry: false,
+      evidenceId: 'ev-999',
+      submittedAt: '2026-11-20T08:10:00Z',
+    });
+
+    renderWithProviders(<AttendanceSlot eventId="evt-101" event={mockEvent} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-pending-card')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Đã nộp\. Đang chờ Ban cán sự duyệt/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Điểm danh thành công!/i)).not.toBeInTheDocument();
+  });
+
+  it('10. Khi F5 đang tải GET /attendance/me, khóa nộp ảnh Evidence cho tới khi trạng thái server tải xong', async () => {
+    let resolveAttendance!: (val: MyAttendanceResponse | PromiseLike<MyAttendanceResponse>) => void;
+    const pendingPromise = new Promise<MyAttendanceResponse>((resolve) => {
+      resolveAttendance = resolve;
+    });
+    vi.spyOn(eventsApi, 'fetchMyAttendance').mockReturnValueOnce(pendingPromise);
+
+    const evidenceEvent: EventDetail = {
+      ...mockEvent,
+      attendanceMethod: 'EVIDENCE',
+    };
+    renderWithProviders(<AttendanceSlot eventId="evt-101" event={evidenceEvent} />);
+
+    // Đang loading -> file input bị disable
+    expect(screen.getByTestId('evidence-file-input')).toBeDisabled();
+
+    resolveAttendance({
+      status: 'NOT_CHECKED_IN',
+      acceptedAt: null,
+      attemptCount: 0,
+      maxAttempts: 3,
+      remainingAttempts: 3,
+      canRetry: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-file-input')).toBeEnabled();
+    });
+  });
+
+  it('11. Sau khi Evidence replay trả PENDING nhưng GET /attendance/me refetch về REJECTED, UI hiển thị đúng trạng thái REJECTED thật của server', async () => {
+    vi.spyOn(eventsApi, 'fetchMyAttendance')
+      .mockResolvedValueOnce({
+        status: 'NOT_CHECKED_IN',
+        acceptedAt: null,
+        attemptCount: 0,
+        maxAttempts: 3,
+        remainingAttempts: 3,
+        canRetry: true,
+      })
+      .mockResolvedValueOnce({
+        status: 'REJECTED',
+        acceptedAt: null,
+        attemptCount: 0,
+        maxAttempts: 3,
+        remainingAttempts: 3,
+        canRetry: true,
+        evidenceId: 'ev-777',
+        rejectionReason: 'Ảnh bị mờ không rõ mặt',
+      });
+    vi.spyOn(eventsApi, 'submitEvidence').mockResolvedValueOnce({
+      attendanceId: 'att-777',
+      evidenceId: 'ev-777',
+      status: 'PENDING',
+    });
+
+    const evidenceEvent: EventDetail = {
+      ...mockEvent,
+      attendanceMethod: 'EVIDENCE',
+    };
+    renderWithProviders(<AttendanceSlot eventId="evt-101" event={evidenceEvent} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-file-input')).toBeEnabled();
+    });
+
+    const jpegFile = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])], 'proof.jpg', {
+      type: 'image/jpeg',
+    });
+    fireEvent.change(screen.getByTestId('evidence-file-input'), {
+      target: { files: [jpegFile] },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Nộp ảnh minh chứng/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Nộp ảnh minh chứng/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-rejected-card')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Ảnh bị mờ không rõ mặt/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('evidence-pending-card')).not.toBeInTheDocument();
+  });
+
+  it('12. Retry QR vẫn bấm được với đúng Idempotency-Key ngay cả khi cổng điểm danh vừa đóng (QE-144 P2)', async () => {
+    const checkInSpy = vi
+      .spyOn(eventsApi, 'checkInQr')
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        status: 'ACCEPTED',
+        acceptedAt: '2026-11-20T11:14:58Z',
+      });
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceSlot eventId="evt-101" event={mockEvent} />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText(/Dán chuỗi token dự phòng/i);
+    fireEvent.change(input, { target: { value: 'qr1.evt-101.999.sig' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i })).toBeEnabled();
+    });
+
+    // Cổng điểm danh vừa đóng ngay sau khi mất mạng
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceSlot eventId="evt-101" event={{ ...mockEvent, attendanceOpen: false }} />
+      </QueryClientProvider>
+    );
+
+    // Quét mới / gửi mã mới bị khóa, nhưng nút Gửi lại yêu cầu trước VẪN khả dụng
+    expect(screen.getByRole('button', { name: /Quét mã QR bằng Camera/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Gửi mã/i })).toBeDisabled();
+    const retryBtn = screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i });
+    expect(retryBtn).toBeEnabled();
+
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Điểm danh thành công!/i)).toBeInTheDocument();
+    });
+    expect(checkInSpy).toHaveBeenCalledTimes(2);
+    expect(checkInSpy.mock.calls[0][1]).toBe('qr1.evt-101.999.sig');
+    expect(checkInSpy.mock.calls[1][2]).toBe(checkInSpy.mock.calls[0][2]);
+  });
+
+  it('13. Khi có retry QR treo và cổng vừa đóng, tự đọc lại GET /attendance/me để nhận trạng thái ACCEPTED đã lưu (QE-144 P2)', async () => {
+    vi.spyOn(eventsApi, 'fetchMyAttendance')
+      .mockResolvedValueOnce({
+        status: 'NOT_CHECKED_IN',
+        acceptedAt: null,
+        attemptCount: 0,
+        maxAttempts: 3,
+        remainingAttempts: 3,
+        canRetry: true,
+      })
+      .mockResolvedValueOnce({
+        status: 'ACCEPTED',
+        acceptedAt: '2026-11-20T11:14:59Z',
+        attemptCount: 0,
+        maxAttempts: 3,
+        remainingAttempts: 3,
+        canRetry: false,
+      });
+    vi.spyOn(eventsApi, 'checkInQr').mockRejectedValueOnce(new TypeError('Network lost'));
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceSlot eventId="evt-101" event={mockEvent} />
+      </QueryClientProvider>
+    );
+
+    const input = screen.getByPlaceholderText(/Dán chuỗi token dự phòng/i);
+    fireEvent.change(input, { target: { value: 'qr1.evt-101.1000.sig' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi mã/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gửi lại yêu cầu trước/i })).toBeInTheDocument();
+    });
+
+    // Cổng vừa đóng -> FE tự invalidate my-attendance -> phát hiện BE đã ACCEPTED
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <AttendanceSlot eventId="evt-101" event={{ ...mockEvent, attendanceOpen: false }} />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Điểm danh thành công!/i)).toBeInTheDocument();
+    });
   });
 });
