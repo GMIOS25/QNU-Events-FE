@@ -34,20 +34,14 @@ export interface AppealDto {
   // Chỉ trả cho người xử lý (GET /advisor/appeals, GET /owner/appeals); không có email cá nhân.
   student?: { studentCode: string; fullName: string };
 
-  // ---- QE-159: ĐỀ XUẤT bổ sung ở BE (chưa có trong contract) — vắng mặt thì FE ẩn phần tương ứng ----
-  // Minh chứng mới nhất của bản ghi điểm danh trong đơn, để người xử lý xem ảnh qua
-  // GET /api/v1/review/evidences/{evidenceId}/file (REQ-REV-015).
+  // ---- QE-158/QE-159 (BE PR #78): chỉ trả cho người xử lý; vắng mặt thì FE ẩn phần tương ứng ----
+  // Minh chứng mới nhất còn bản online của SV cho sự kiện (theo attendanceId của đơn nếu có),
+  // dùng để mở GET /api/v1/review/evidences/{evidenceId}/file (REQ-REV-015).
   evidenceId?: string;
-  // Tóm tắt đơn Vòng 1 (chỉ có ở đơn Vòng 2) để Event Owner xem lịch sử khi phúc khảo.
-  parentAppeal?: AppealParentSummary;
-}
-
-export interface AppealParentSummary {
-  reason: string;
-  status: AppealStatus;
-  decidedAt?: string;
-  decidedRole?: AppealRole;
-  decisionNote?: string;
+  // Tóm tắt Vòng 1, chỉ có ở đơn Vòng 2. Vòng 2 chỉ tồn tại khi CVHT đã bác Vòng 1.
+  parentReason?: string; // Lý do SV nộp ở Vòng 1
+  parentDecisionNote?: string; // Ghi chú CVHT khi từ chối Vòng 1
+  parentDecidedAt?: string; // Thời điểm CVHT ra quyết định Vòng 1
 }
 
 export type AppealDecision = 'ACCEPTED' | 'REJECTED';

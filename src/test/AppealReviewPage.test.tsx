@@ -173,13 +173,9 @@ describe('AppealReviewPage [QE-159]', () => {
           parentAppealId: 'ap-1',
           assignedRole: 'EVENT_OWNER',
           evidenceId: 'ev-9',
-          parentAppeal: {
-            reason: 'Lý do vòng 1',
-            status: 'REJECTED',
-            decidedRole: 'CVHT',
-            decidedAt: '2026-11-23T03:00:00Z',
-            decisionNote: 'Ảnh mờ',
-          },
+          parentReason: 'Lý do vòng 1',
+          parentDecisionNote: 'Ảnh mờ',
+          parentDecidedAt: '2026-11-23T03:00:00Z',
         },
       ])
     );
@@ -189,6 +185,8 @@ describe('AppealReviewPage [QE-159]', () => {
 
     expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Lý do vòng 1');
     expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Kết luận của Cố vấn học tập: Ảnh mờ');
+    expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Vòng 1 · Cố vấn học tập đã bác');
+    expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Quyết định lúc 10:00:00 23/11/2026');
     expect(await screen.findByAltText('Ảnh minh chứng của Trần Sinh Viên 1')).toHaveAttribute('src', 'blob:evidence');
     expect(filesApi.fetchEvidenceFile).toHaveBeenCalledWith('ev-9', expect.any(AbortSignal));
   });

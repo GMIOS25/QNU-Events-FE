@@ -119,18 +119,16 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
           </p>
         </section>
 
-        {current.round === 2 && current.parentAppeal && (
+        {current.round === 2 && (current.parentReason || current.parentDecisionNote) && (
+          // Vòng 2 chỉ tồn tại khi Cố vấn học tập đã bác Vòng 1 (sprint2-contract §6)
           <section data-testid="appeal-parent-summary" className="rounded-lg border border-slate-200 p-3 text-sm space-y-1">
-            <h4 className="font-semibold text-slate-800">Vòng 1 ({STATUS_LABELS[current.parentAppeal.status]})</h4>
-            <p className="text-slate-700">Lý do vòng 1: {current.parentAppeal.reason}</p>
-            {current.parentAppeal.decisionNote && (
-              <p className="text-slate-700">
-                Kết luận{current.parentAppeal.decidedRole ? ` của ${ROLE_LABELS[current.parentAppeal.decidedRole]}` : ''}:{' '}
-                {current.parentAppeal.decisionNote}
-              </p>
+            <h4 className="font-semibold text-slate-800">Vòng 1 · {ROLE_LABELS.CVHT} đã bác</h4>
+            {current.parentReason && <p className="text-slate-700">Lý do vòng 1: {current.parentReason}</p>}
+            {current.parentDecisionNote && (
+              <p className="text-slate-700">Kết luận của {ROLE_LABELS.CVHT}: {current.parentDecisionNote}</p>
             )}
-            {current.parentAppeal.decidedAt && (
-              <p className="text-xs text-slate-500">Quyết định lúc {formatDateTime(current.parentAppeal.decidedAt)}</p>
+            {current.parentDecidedAt && (
+              <p className="text-xs text-slate-500">Quyết định lúc {formatDateTime(current.parentDecidedAt)}</p>
             )}
           </section>
         )}
