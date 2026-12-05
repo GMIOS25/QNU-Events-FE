@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   CalendarCheck,
   Calendar,
+  ClipboardCheck,
   History,
   PlusCircle,
   LogOut,
@@ -30,6 +31,7 @@ interface SidebarContentProps {
   user: UserInfo | null;
   isOwner: boolean;
   isStudent: boolean;
+  isBcs: boolean;
   isCvht: boolean;
   pathname: string;
   onNavigate?: () => void;
@@ -40,6 +42,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   user,
   isOwner,
   isStudent,
+  isBcs,
   isCvht,
   pathname,
   onNavigate,
@@ -51,6 +54,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
   const isHistoryActive = pathname === '/history';
+  const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -77,7 +81,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 ? 'Không gian tổ chức sự kiện'
                 : isCvht
                   ? 'Không gian cố vấn học tập'
-                  : 'Không gian sinh viên'}
+                  : isBcs
+                    ? 'Không gian ban cán sự'
+                    : 'Không gian sinh viên'}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
@@ -120,6 +126,20 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             </div>
           </div>
         )}
+
+        {isBcs && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              DUYỆT
+            </p>
+            <div className="space-y-1">
+              <Link to="/review" onClick={onNavigate} className={navLinkClass(isReviewActive)}>
+                <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Duyệt minh chứng</span>
+              </Link>
+            </div>
+          </div>
+        )}
       </nav>
 
       <div className="pt-3 border-t border-[#DCE5EE]">
@@ -152,6 +172,7 @@ export const Layout: React.FC = () => {
 
   const isOwner = hasRole('EVENT_OWNER');
   const isStudent = hasRole('STUDENT');
+  const isBcs = hasRole('CLASS_REPRESENTATIVE');
   const isCvht = hasRole('CVHT');
 
   useEffect(() => {
@@ -283,6 +304,7 @@ export const Layout: React.FC = () => {
               user={user}
               isOwner={isOwner}
               isStudent={isStudent}
+              isBcs={isBcs}
               isCvht={isCvht}
               pathname={location.pathname}
               onLogoutAll={() => {
@@ -317,6 +339,7 @@ export const Layout: React.FC = () => {
                 user={user}
                 isOwner={isOwner}
                 isStudent={isStudent}
+                isBcs={isBcs}
                 isCvht={isCvht}
                 pathname={location.pathname}
                 onNavigate={() => setMobileDrawerPath(null)}
@@ -367,6 +390,20 @@ export const Layout: React.FC = () => {
           >
             <History className="w-5 h-5" aria-hidden="true" />
             <span>Lịch sử</span>
+          </Link>
+        )}
+
+        {isBcs && (
+          <Link
+            to="/review"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/review' || location.pathname.startsWith('/review/')
+                ? 'text-[#0789B7]'
+                : 'text-[#73899B]'
+            }`}
+          >
+            <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
+            <span>Duyệt</span>
           </Link>
         )}
 
