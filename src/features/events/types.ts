@@ -50,7 +50,7 @@ export interface EventSummary {
   remainingQuota: number;
   registrationOpen: boolean;
   attendanceOpen: boolean;
-  myRegistrationStatus?: 'REGISTERED' | 'CANCELLED' | null;
+  myRegistrationStatus?: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -157,6 +157,13 @@ export interface EvidenceCheckInResponse {
   status: string;
 }
 
+export interface ProxyEvidenceCheckInResponse {
+  attendanceId: string;
+  evidenceId: string;
+  status: string;
+  isProxy: boolean;
+}
+
 export interface MyAttendanceResponse {
   status: 'ACCEPTED' | 'PENDING' | 'REJECTED' | 'NOT_CHECKED_IN';
   acceptedAt?: string | null;
@@ -167,6 +174,7 @@ export interface MyAttendanceResponse {
   evidenceId?: string | null;
   submittedAt?: string | null;
   rejectionReason?: string | null;
+  isProxy?: boolean | null;
 }
 
 export interface AttendanceErrorDetails {

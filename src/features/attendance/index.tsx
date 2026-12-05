@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiErrorException } from '../../api/client';
 import { checkInQr, checkInGps, fetchMyAttendance } from '../../api/events';
 import { Button } from '../../components/Button';
@@ -19,6 +19,7 @@ import {
   Hourglass,
   XCircle,
   RefreshCw,
+  Users,
 } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { formatDateTime } from '../../lib/time';
@@ -32,6 +33,7 @@ import {
 } from './gpsUtils';
 import { GeoPermissionPrompt, type GeoPermissionState } from './GeoPermissionPrompt';
 import { ImageUploader } from '../evidence/ImageUploader';
+import { PROXY_EVIDENCE_MUTATION_KEY, ProxyEvidenceUploader, type PendingProxySubmission } from '../evidence/ProxyEvidenceUploader';
 
 export interface AttendanceSlotProps {
   eventId: string;
@@ -63,7 +65,31 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [lastPosition, setLastPosition] = useState<GpsCheckInRequest | null>(null);
   const [pendingGpsSubmission, setPendingGpsSubmission] = useState<GpsSubmission | null>(null);
   const [pendingQrSubmission, setPendingQrSubmission] = useState<QrSubmission | null>(null);
+  const [pendingProxyByEvent, setPendingProxyByEvent] = useState<
+    Record<string, PendingProxySubmission | null>
+  >({});
+  const [hasSubmittedProxyByEvent, setHasSubmittedProxyByEvent] = useState<
+    Record<string, boolean>
+  >({});
   const [showFallbackEvidence, setShowFallbackEvidence] = useState(false);
+  const [showProxyEvidence, setShowProxyEvidence] = useState(false);
+
+  const pendingProxySubmission = pendingProxyByEvent[eventId] ?? null;
+  const hasSubmittedProxy = hasSubmittedProxyByEvent[eventId] ?? false;
+  const isSubmittingProxy = useIsMutating({ mutationKey: [PROXY_EVIDENCE_MUTATION_KEY, eventId] }) > 0;
+  const setPendingProxySubmission = useCallback(
+    (next: PendingProxySubmission | null) => {
+      setPendingProxyByEvent((prev) => ({ ...prev, [eventId]: next }));
+    },
+    [eventId]
+  );
+  const markProxySubmitted = useCallback(() => {
+    setHasSubmittedProxyByEvent((prev) => ({ ...prev, [eventId]: true }));
+  }, [eventId]);
+  const clearProxySubmitted = useCallback(() => {
+    setHasSubmittedProxyByEvent((prev) => ({ ...prev, [eventId]: false }));
+  }, [eventId]);
+  const isSubmitterRegistered = event?.myRegistrationStatus === 'REGISTERED';
   const [localPendingEvidence, setLocalPendingEvidence] = useState<{
     evidenceId: string;
     submittedAt: string;
@@ -148,14 +174,15 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     return new Date(closeMs + DEFAULT_EVIDENCE_WINDOW_MS).toISOString();
   })();
 
-  const isEvidenceWindowOpen = (() => {
-    if (event?.attendanceOpen) return true;
-    if (!event?.attendanceOpenAt || !effectiveEvidenceDeadlineIso) return false;
+  const isWithinEvidenceDeadline = (() => {
+    if (!event?.attendanceOpenAt || !effectiveEvidenceDeadlineIso) return Boolean(event?.attendanceOpen);
     const openMs = Date.parse(event.attendanceOpenAt);
     const deadlineMs = Date.parse(effectiveEvidenceDeadlineIso);
-    if (Number.isNaN(openMs) || Number.isNaN(deadlineMs)) return false;
-    return nowMs >= openMs && nowMs <= deadlineMs;
+    if (Number.isNaN(openMs) || Number.isNaN(deadlineMs)) return Boolean(event?.attendanceOpen);
+    if (nowMs > deadlineMs) return false;
+    return nowMs >= openMs || Boolean(event?.attendanceOpen);
   })();
+  const isEvidenceWindowOpen = Boolean(event?.attendanceOpen) || isWithinEvidenceDeadline;
 
   const handleCheckInError = (err: unknown) => {
     const apiError = err instanceof ApiErrorException ? err.apiError : undefined;
@@ -502,7 +529,18 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
             >
               <Hourglass className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
               <div className="text-xs sm:text-sm">
-                <h4 className="font-semibold text-amber-900">Đã nộp. Đang chờ Ban cán sự duyệt</h4>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-semibold text-amber-900">Đã nộp. Đang chờ Ban cán sự duyệt</h4>
+                  {myAttendance?.isProxy && (
+                    <span
+                      data-testid="attendance-proxy-badge"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                    >
+                      <Users className="w-3 h-3" aria-hidden="true" />
+                      Điểm danh thay
+                    </span>
+                  )}
+                </div>
                 <p className="text-amber-800 mt-0.5">
                   Hồ sơ minh chứng đang ở trạng thái <strong>Chờ duyệt (PENDING)</strong> — chưa được tính là đã điểm danh cho đến khi Ban cán sự phê duyệt.
                   {pendingSubmittedAt ? ` Thời điểm nộp: ${formatDateTime(pendingSubmittedAt)}.` : ''}
@@ -778,6 +816,70 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                 />
               )}
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Kênh nộp minh chứng hộ cho bạn cùng sự kiện (QE-19) — tôn trọng attendanceOpen khi đồng hồ chậm trước giờ mở, vẫn khóa khi quá evidenceDeadline & giữ retry/kết quả */}
+      {(isWithinEvidenceDeadline || Boolean(pendingProxySubmission) || hasSubmittedProxy) && (
+        <div
+          className="border-t border-slate-200 mt-4 pt-4 space-y-3"
+          data-testid="proxy-attendance-section"
+        >
+          {!isSubmitterRegistered && !pendingProxySubmission && !hasSubmittedProxy ? (
+            <div
+              data-testid="proxy-registration-required-notice"
+              className="flex items-start gap-2.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-lg p-3 text-xs"
+            >
+              <AlertCircle className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <p className="font-semibold text-slate-800">Điểm danh hộ cho bạn (Proxy)</p>
+                <p className="mt-0.5">
+                  {event?.myRegistrationStatus === 'WAITING_LIST'
+                    ? 'Bạn đang ở danh sách chờ (WAITING_LIST). Chỉ sinh viên đã có suất đăng ký chính thức (REGISTERED) mới được nộp ảnh minh chứng điểm danh hộ cho bạn.'
+                    : 'Bạn chưa có suất đăng ký chính thức (REGISTERED) cho sự kiện này. Chỉ sinh viên đã đăng ký chính thức mới được nộp ảnh minh chứng điểm danh hộ cho bạn.'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs text-slate-600">
+                  <span className="font-semibold text-slate-800">Bạn đi cùng bị hỏng hoặc hết pin điện thoại?</span>{' '}
+                  Bạn có thể nộp ảnh minh chứng chụp chung để điểm danh thay cho bạn (luôn chờ Ban cán sự duyệt).
+                  {pendingProxySubmission && !showProxyEvidence && (
+                    <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
+                      Có yêu cầu đang chờ gửi lại
+                    </span>
+                  )}
+                </div>
+                {isWithinEvidenceDeadline && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    icon={<Users className="w-4 h-4" />}
+                    onClick={() => setShowProxyEvidence((prev) => !prev)}
+                  >
+                    {showProxyEvidence ? 'Ẩn điểm danh hộ' : 'Điểm danh hộ cho bạn'}
+                  </Button>
+                )}
+              </div>
+
+              {(showProxyEvidence || isSubmittingProxy || hasSubmittedProxy || (!isWithinEvidenceDeadline && pendingProxySubmission)) && (
+                <div hidden={!showProxyEvidence && isWithinEvidenceDeadline}>
+                  <ProxyEvidenceUploader
+                    key={eventId}
+                    eventId={eventId}
+                    canCreateNew={isWithinEvidenceDeadline && isSubmitterRegistered}
+                    pendingSubmission={pendingProxySubmission}
+                    onPendingSubmissionChange={setPendingProxySubmission}
+                    onSubmitted={markProxySubmitted}
+                    onResetSubmitted={clearProxySubmitted}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
