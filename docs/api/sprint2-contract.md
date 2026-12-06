@@ -41,6 +41,7 @@
   - Trường tùy chọn `REQ-EVT-003`: `bannerUrl?`, `organizerUnit?`, `participationConditions?`, `participationFee?`.
   - Trường GPS & Offline & Evidence: `gpsLat?`, `gpsLng?`, `allowedRadiusMeters?` (`10..500`, mặc định `50`), `allowOfflineSync?: boolean` (mặc định `true`), `evidenceDeadline?: string` (ISO-8601 `>= attendanceCloseAt`).
   - `pools?: EventPoolUpsert[]` (`scopeType: 'LOP'|'KHOA'|'KHOI'|'CLB'|'ALL'`, `scopeRef`, `capacity >= 1`, `priority`, `allowOverflow`, `isMandatory`, `reservedUntil?`; ràng buộc `!(isMandatory && allowOverflow)` và $\sum \text{capacity} \le \text{quotaTotal}$).
+  - Quy tắc lưu pool & trường tùy chọn (`QE-12`): `PUT /api/v1/events/{id}` mang `pools` (kể cả `[]`) trả `409 VERSION_CONFLICT` khi sự kiện đã có pool với `used > 0`; mỗi lần thay pool đều làm tăng `version` (preview cũ trả `409 PREVIEW_OUTDATED`). `bannerUrl`, `organizerUnit`, `participationFee` được `trim` trước khi kiểm tra độ dài và lưu; sau `trim` còn rỗng thì lưu `NULL`.
   - `EventSummary` / `EventDetail` bổ sung `attendanceManualState: "AUTO" | "OPEN" | "CLOSED"`, `registrationClosedEarly: boolean`, `attendanceOpen = status === "PUBLISHED" && attendanceManualState !== "CLOSED" && attendanceOpenAt <= now <= attendanceCloseAt`.
 
 ### Vòng đời Trạng thái, Hủy, Xóa & Theo dõi
@@ -89,7 +90,8 @@ interface NotificationPageResponse {
 
 | Method | Endpoint | Quyền hạn | Request | Response | Mã lỗi |
 |---|---|---|---|---|---|
-| `POST` | `/api/v1/events/{id}/registrations` | `STUDENT` | — | `201/200 { id, status: "REGISTERED"\|"WAITING_LIST", poolId, waitOrder?, alreadyRegistered }` | `403 NOT_IN_AUDIENCE`, `403 STUDENT_PENALIZED`, `409 EVENT_NOT_PUBLISHED`, `409 REGISTRATION_CLOSED` |
+| `POST` | `/api/v1/events/{id}/registrations` | `STUDENT` | Header tùy chọn: `Idempotency-Key` (`1–100` ký tự) | `201/200 { id, status: "REGISTERED"\|"WAITING_LIST", poolId?, waitOrder?, waitPosition?, alreadyRegistered }` | `400 VALIDATION_FAILED`, `403 NOT_IN_AUDIENCE`, `403 STUDENT_PENALIZED`, `409 EVENT_NOT_PUBLISHED`, `409 REGISTRATION_CLOSED` |
+| `GET` | `/api/v1/events/{id}/registrations/me` | `STUDENT` | — | `200 { id, status, poolId?, waitOrder?, waitPosition?, waitingAt?, registeredAt }` | `403 FORBIDDEN`, `404 NOT_FOUND` |
 | `DELETE` | `/api/v1/events/{id}/registrations/me` | `STUDENT` | — | `200 { id, status: "CANCELLED" }` | `404 NOT_FOUND`, `409 CANCELLATION_CUTOFF_PASSED` *(khi `REGISTERED` và `now >= startAt - 12h`)* |
 | `POST` | `/api/v1/restrictions/{id}/lift` | `EVENT_OWNER` | `{ reason: string }` | `200 StudentRestrictionDto` | `403 FORBIDDEN`, `404 NOT_FOUND`, `409 VERSION_CONFLICT` |
 

@@ -11,12 +11,42 @@ export const COMMON_ACTIVITY_TYPES = [
 
 export type CommonActivityType = (typeof COMMON_ACTIVITY_TYPES)[number];
 
+export interface ActivityCategory {
+  code: string;
+  name: string;
+  defaultPoints: number;
+}
+
 export type AttendanceMethod = 'DYNAMIC_QR' | 'GPS' | 'EVIDENCE';
 
 export interface EventAudienceClass {
   id: string;
   code: string;
   name: string;
+}
+
+export type PoolScopeType = 'LOP' | 'KHOA' | 'KHOI' | 'CLB' | 'ALL';
+
+export interface EventPoolUpsert {
+  scopeType: PoolScopeType;
+  scopeRef?: string;
+  capacity: number;
+  priority: number;
+  allowOverflow: boolean;
+  isMandatory: boolean;
+  reservedUntil?: string;
+}
+
+export interface EventPool {
+  id: string;
+  scopeType: PoolScopeType;
+  scopeRef: string;
+  capacity: number;
+  used: number;
+  priority: number;
+  allowOverflow: boolean;
+  isMandatory: boolean;
+  reservedUntil?: string | null;
 }
 
 export interface EventUpsert {
@@ -37,7 +67,16 @@ export interface EventUpsert {
   gpsLat?: number | null;
   gpsLng?: number | null;
   allowedRadiusMeters?: number | null;
+  bannerUrl?: string;
+  organizerUnit?: string;
+  participationConditions?: string;
+  participationFee?: string;
+  allowOfflineSync?: boolean;
+  evidenceDeadline?: string;
+  pools?: EventPoolUpsert[];
 }
+
+export type RegistrationStatus = 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
 
 export interface EventSummary {
   id: string;
@@ -45,12 +84,14 @@ export interface EventSummary {
   location: string;
   startAt: string;
   endAt: string;
+  registrationDeadline?: string;
   quotaTotal: number;
   registeredCount: number;
   remainingQuota: number;
   registrationOpen: boolean;
+  registrationClosedEarly?: boolean;
   attendanceOpen: boolean;
-  myRegistrationStatus?: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | null;
+  myRegistrationStatus?: RegistrationStatus | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -68,6 +109,12 @@ export interface EventDetail extends EventSummary {
   gpsLng?: number | null;
   allowedRadiusMeters?: number | null;
   evidenceDeadline?: string | null;
+  bannerUrl?: string | null;
+  organizerUnit?: string | null;
+  participationConditions?: string | null;
+  participationFee?: string | null;
+  allowOfflineSync?: boolean;
+  pools?: EventPool[];
   ownerId: string;
   audienceClassIds: string[];
   audienceClasses?: EventAudienceClass[];
@@ -111,13 +158,20 @@ export interface Page<T> {
 
 export interface RegistrationResponse {
   id: string;
-  status: string;
+  status: RegistrationStatus | string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
   alreadyRegistered: boolean;
 }
 
 export interface MyRegistrationResponse {
   id: string;
-  status: string;
+  status: RegistrationStatus | string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
+  waitingAt?: string | null;
   registeredAt: string;
 }
 
@@ -205,7 +259,7 @@ export interface HistoryItem {
   startAt: string;
   location: string;
   // Khớp CHECK constraint của bảng registrations (V1); WAITING_LIST/NO_SHOW dùng từ Sprint 2.
-  registrationStatus: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
+  registrationStatus: RegistrationStatus;
   registeredAt: string;
   // Sprint 2 (QE-58): thêm PENDING | REJECTED. Ưu tiên bản ghi ACCEPTED; nếu chưa có thì lấy
   // bản ghi PENDING/REJECTED mới nhất. NOT_CHECKED_IN = chưa có bản ghi điểm danh nào.
