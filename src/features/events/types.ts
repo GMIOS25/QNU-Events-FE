@@ -175,6 +175,11 @@ export interface MyRegistrationResponse {
   registeredAt: string;
 }
 
+export interface CancelRegistrationResponse {
+  id: string;
+  status: 'CANCELLED';
+}
+
 export interface EventQrResponse {
   token: string;
   epoch: number;
