@@ -12,6 +12,7 @@ vi.mock('../api/events', () => ({
   publishEvent: vi.fn(),
   fetchMyRegistration: vi.fn().mockResolvedValue({ status: 'NONE' }),
   registerEvent: vi.fn(),
+  cancelRegistration: vi.fn(),
   fetchMyAttendance: vi.fn().mockResolvedValue({
     status: 'NOT_CHECKED_IN',
     acceptedAt: null,
