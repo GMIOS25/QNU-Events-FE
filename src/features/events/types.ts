@@ -42,6 +42,7 @@ export interface EventSummary {
   location: string;
   startAt: string;
   endAt: string;
+  registrationDeadline?: string;
   quotaTotal: number;
   registeredCount: number;
   remainingQuota: number;

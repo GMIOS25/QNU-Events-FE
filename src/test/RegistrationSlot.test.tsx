@@ -86,17 +86,38 @@ describe('RegistrationSlot component', () => {
   });
 
   it('shows closed registration state when event quota is full and deadline has passed', async () => {
+    const pastDeadline = new Date(Date.now() - 86_400_000).toISOString();
     const fullExpiredEvent: EventDetail = {
       ...mockEvent,
       registeredCount: 50,
       remainingQuota: 0,
       registrationOpen: false,
-      registrationDeadline: '2026-11-14T23:59:59Z',
+      registrationDeadline: pastDeadline,
     };
 
     renderWithProviders(<RegistrationSlot eventId="evt-1" event={fullExpiredEvent} />);
 
     expect(await screen.findByText(/Đã hết thời hạn đăng ký sự kiện/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Đăng ký giữ chỗ/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Đăng ký danh sách chờ/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows organizer closed message when registrationClosedEarly is true even before deadline', async () => {
+    const futureDeadline = new Date(Date.now() + 86_400_000).toISOString();
+    const closedEarlyEvent: EventDetail = {
+      ...mockEvent,
+      registeredCount: 50,
+      remainingQuota: 0,
+      registrationOpen: false,
+      registrationClosedEarly: true,
+      registrationDeadline: futureDeadline,
+    };
+
+    renderWithProviders(<RegistrationSlot eventId="evt-1" event={closedEarlyEvent} />);
+
+    expect(await screen.findByText(/Ban tổ chức đã đóng đăng ký sự kiện/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /Đăng ký giữ chỗ/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Đăng ký danh sách chờ/i })).not.toBeInTheDocument();

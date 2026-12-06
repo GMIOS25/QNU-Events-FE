@@ -6,7 +6,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Link } from 'react-router-dom';
-import { formatDateTime } from '../../lib/time';
+import { formatDateTime, isPastTimestamp } from '../../lib/time';
 import {
   Plus,
   Calendar,
@@ -20,7 +20,30 @@ import {
   Filter,
   RotateCcw,
 } from 'lucide-react';
-import { COMMON_ACTIVITY_TYPES } from './types';
+import { COMMON_ACTIVITY_TYPES, type EventSummary } from './types';
+
+function getEventFooterStatus(evt: EventSummary): { label: string; className: string } {
+  if (evt.myRegistrationStatus === 'REGISTERED') {
+    return { label: '✓ Bạn đã giữ chỗ', className: 'text-xs font-semibold text-emerald-700' };
+  }
+  if (evt.myRegistrationStatus === 'WAITING_LIST') {
+    return { label: '⏳ Đang trong danh sách chờ', className: 'text-xs font-semibold text-violet-700' };
+  }
+  const isPublished = evt.status === 'PUBLISHED';
+  const isClosedEarly = evt.registrationClosedEarly === true;
+  if (isPublished && !isClosedEarly && evt.registrationOpen && evt.remainingQuota > 0) {
+    return { label: 'Đang mở đăng ký', className: 'text-xs font-medium text-blue-600' };
+  }
+  const isWithinRegistrationWindow =
+    evt.registrationOpen ||
+    (evt.registrationDeadline
+      ? !isPastTimestamp(evt.registrationDeadline)
+      : !isPastTimestamp(evt.startAt));
+  if (isPublished && !isClosedEarly && evt.remainingQuota === 0 && isWithinRegistrationWindow) {
+    return { label: 'Hết suất · Mở hàng chờ', className: 'text-xs font-medium text-amber-700' };
+  }
+  return { label: 'Đã đóng đăng ký', className: 'text-xs font-medium text-slate-400' };
+}
 
 export const EventsPage: React.FC = () => {
   const { hasRole } = useAuth();
@@ -151,7 +174,9 @@ export const EventsPage: React.FC = () => {
       ) : events.length > 0 ? (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {events.map((evt) => (
+            {events.map((evt) => {
+              const footerStatus = getEventFooterStatus(evt);
+              return (
               <div
                 key={evt.id}
                 className="bg-white rounded-2xl border border-slate-200 hover:border-slate-300 transition-all duration-200 shadow-xs hover:shadow-md flex flex-col overflow-hidden"
@@ -209,15 +234,7 @@ export const EventsPage: React.FC = () => {
 
                 {/* Card Footer */}
                 <div className="bg-slate-50/70 border-t border-slate-100 px-6 py-3 flex items-center justify-between">
-                  {evt.myRegistrationStatus === 'REGISTERED' ? (
-                    <span className="text-xs font-semibold text-emerald-700">✓ Bạn đã giữ chỗ</span>
-                  ) : evt.myRegistrationStatus === 'WAITING_LIST' ? (
-                    <span className="text-xs font-semibold text-violet-700">⏳ Đang trong danh sách chờ</span>
-                  ) : evt.registrationOpen && evt.remainingQuota > 0 ? (
-                    <span className="text-xs font-medium text-blue-600">Đang mở đăng ký</span>
-                  ) : (
-                    <span className="text-xs font-medium text-slate-400">Đã đóng đăng ký</span>
-                  )}
+                  <span className={footerStatus.className}>{footerStatus.label}</span>
 
                   <Link to={`/events/${evt.id}`}>
                     <Button variant="ghost" size="sm" icon={<ChevronRight className="w-4 h-4" />}>
@@ -226,7 +243,8 @@ export const EventsPage: React.FC = () => {
                   </Link>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Pagination Controls */}
