@@ -584,4 +584,114 @@ describe('HistoryPage component', () => {
     expect(screen.getByRole('button', { name: 'Hủy đăng ký' })).toBeDisabled();
     expect(screen.getByText(`Đã quá mốc hủy 12h (${cutoffText})`)).toBeInTheDocument();
   });
+
+  it('[QE-40] allows REGISTERED with REJECTED attendance to show cancel button and cancel cleanly', async () => {
+    const rejectedItem: HistoryItem = {
+      ...baseItem,
+      eventId: 'evt-rejected-cancel',
+      title: 'Sự kiện minh chứng bị từ chối (>12h)',
+      startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      registrationStatus: 'REGISTERED',
+      attendanceStatus: 'REJECTED',
+      evidenceStatus: 'REJECTED',
+      evidenceRejectionReason: 'Ảnh mờ',
+    };
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(pageOf([rejectedItem]));
+    vi.mocked(eventsApi.cancelRegistration).mockResolvedValueOnce({
+      id: 'reg-rej-hist',
+      status: 'CANCELLED',
+    });
+
+    const { queryClient } = renderHistoryPage();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const cancelBtn = await screen.findByRole('button', { name: 'Hủy đăng ký' });
+    expect(cancelBtn).toBeEnabled();
+
+    fireEvent.click(cancelBtn);
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+
+    await waitFor(() =>
+      expect(eventsApi.cancelRegistration).toHaveBeenCalledWith('evt-rejected-cancel')
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Đã hủy đăng ký thành công.');
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-attendance', 'evt-rejected-cancel'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-registration', 'evt-rejected-cancel'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['event', 'evt-rejected-cancel'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['events'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['history'] });
+  });
+
+  it('[QE-40] keeps cancel enabled for WAITING_LIST even after startAt and hides cancel for started REGISTERED', async () => {
+    const waitlistPastStart: HistoryItem = {
+      ...baseItem,
+      eventId: 'evt-wl-past',
+      title: 'Danh sách chờ đã quá giờ bắt đầu',
+      startAt: new Date(Date.now() - 3600_000).toISOString(),
+      registrationStatus: 'WAITING_LIST',
+      attendanceStatus: 'NOT_CHECKED_IN',
+    };
+    const registeredPastStart: HistoryItem = {
+      ...baseItem,
+      eventId: 'evt-reg-past',
+      title: 'Đã đăng ký đã quá giờ bắt đầu',
+      startAt: new Date(Date.now() - 3600_000).toISOString(),
+      registrationStatus: 'REGISTERED',
+      attendanceStatus: 'NOT_CHECKED_IN',
+    };
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([waitlistPastStart, registeredPastStart])
+    );
+
+    renderHistoryPage();
+
+    expect(await screen.findByText('Danh sách chờ đã quá giờ bắt đầu')).toBeInTheDocument();
+    expect(screen.getByText('Đã đăng ký đã quá giờ bắt đầu')).toBeInTheDocument();
+    // Only the WAITING_LIST row renders a cancel button; started REGISTERED row hides both button and cutoff badge
+    const cancelButtons = screen.getAllByRole('button', { name: 'Hủy đăng ký' });
+    expect(cancelButtons).toHaveLength(1);
+    expect(cancelButtons[0]).toBeEnabled();
+    expect(screen.queryByText(/Đã quá mốc hủy 12h/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: 409, code: 'ALREADY_CHECKED_IN' },
+    { status: 409, code: 'VERSION_CONFLICT' },
+    { status: 404, code: 'NOT_FOUND' },
+  ])(
+    '[QE-40] triggers history and event/attendance cache refetch when BE returns $status $code',
+    async ({ status, code }) => {
+      const futureItem: HistoryItem = {
+        ...baseItem,
+        eventId: 'evt-refetch',
+        title: 'Sự kiện đồng bộ lại dữ liệu',
+        startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+        registrationStatus: 'REGISTERED',
+        attendanceStatus: 'NOT_CHECKED_IN',
+      };
+      vi.mocked(eventsApi.fetchHistory).mockResolvedValue(pageOf([futureItem]));
+      vi.mocked(eventsApi.cancelRegistration).mockRejectedValueOnce(
+        new ApiErrorException(status, { code, message: 'Raw server error' })
+      );
+
+      const { queryClient } = renderHistoryPage();
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Hủy đăng ký' }));
+      await screen.findByRole('dialog');
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['history'] })
+      );
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-registration', 'evt-refetch'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-attendance', 'evt-refetch'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['event', 'evt-refetch'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['events'] });
+      expect(vi.mocked(eventsApi.fetchHistory).mock.calls.length).toBeGreaterThanOrEqual(3);
+    }
+  );
 });

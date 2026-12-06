@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { ApiErrorException } from '../api/client';
 import {
   CANCELLATION_CUTOFF_HOURS,
   CANCELLATION_CUTOFF_MS,
@@ -76,21 +77,58 @@ describe('cancelRules', () => {
       });
     });
 
-    it('exempts WAITING_LIST from 12h cutoff before, at, after T - 12h, and even after startAt', () => {
-      for (const nowMs of [cutoffMs - 60_000, cutoffMs, cutoffMs + 60_000, startMs + 3_600_000]) {
-        const result = evaluateCancelEligibility({
-          status: 'WAITING_LIST',
+    it('hides cancel action with EVENT_STARTED once nowMs >= startAt for REGISTERED while [T-12h, startAt) shows CUTOFF_PASSED', () => {
+      const justBeforeStart = evaluateCancelEligibility({
+        status: 'REGISTERED',
+        startAt,
+        eventStatus: 'PUBLISHED',
+        nowMs: startMs - 1,
+      });
+      expect(justBeforeStart).toEqual({
+        showCancelAction: true,
+        canCancel: false,
+        isWaitlistExempt: false,
+        isCutoffPassed: true,
+        cutoffAt: new Date(cutoffMs),
+        reason: 'CUTOFF_PASSED',
+      });
+
+      for (const nowMs of [startMs, startMs + 3_600_000]) {
+        const started = evaluateCancelEligibility({
+          status: 'REGISTERED',
           startAt,
           eventStatus: 'PUBLISHED',
           nowMs,
         });
-        expect(result).toEqual({
-          showCancelAction: true,
-          canCancel: true,
-          isWaitlistExempt: true,
+        expect(started).toEqual({
+          showCancelAction: false,
+          canCancel: false,
+          isWaitlistExempt: false,
           isCutoffPassed: false,
           cutoffAt: new Date(cutoffMs),
+          reason: 'EVENT_STARTED',
         });
+      }
+    });
+
+    it('exempts WAITING_LIST from 12h cutoff and attendanceStatus before, at, after T - 12h, and after startAt', () => {
+      for (const nowMs of [cutoffMs - 60_000, cutoffMs, cutoffMs + 60_000, startMs, startMs + 3_600_000]) {
+        for (const attendanceStatus of [undefined, null, 'NOT_CHECKED_IN', 'ACCEPTED', 'PENDING', 'REJECTED']) {
+          const result = evaluateCancelEligibility({
+            status: 'WAITING_LIST',
+            startAt,
+            eventStatus: 'PUBLISHED',
+            attendanceStatus,
+            nowMs,
+          });
+          expect(result).toEqual({
+            showCancelAction: true,
+            canCancel: true,
+            isWaitlistExempt: true,
+            isCutoffPassed: false,
+            cutoffAt: new Date(cutoffMs),
+          });
+        }
       }
     });
 
@@ -123,6 +161,25 @@ describe('cancelRules', () => {
           isCutoffPassed: false,
           cutoffAt: new Date(cutoffMs),
           reason: 'NOT_PUBLISHED',
+        });
+      }
+    });
+
+    it('allows REJECTED, NOT_CHECKED_IN, null, and undefined attendanceStatus for REGISTERED before cutoff', () => {
+      for (const attendanceStatus of ['REJECTED', 'NOT_CHECKED_IN', null, undefined] as const) {
+        const result = evaluateCancelEligibility({
+          status: 'REGISTERED',
+          startAt,
+          eventStatus: 'PUBLISHED',
+          attendanceStatus,
+          nowMs: cutoffMs - 3_600_000,
+        });
+        expect(result).toEqual({
+          showCancelAction: true,
+          canCancel: true,
+          isWaitlistExempt: false,
+          isCutoffPassed: false,
+          cutoffAt: new Date(cutoffMs),
         });
       }
     });
@@ -181,10 +238,69 @@ describe('cancelRules', () => {
   });
 
   describe('mapCancelError', () => {
+    it.each([
+      {
+        code: 'CANCELLATION_CUTOFF_PASSED',
+        status: 409,
+        isCutoffError: true,
+        shouldRefetch: true,
+        snippet: '12 giờ',
+      },
+      {
+        code: 'ALREADY_CHECKED_IN',
+        status: 409,
+        isCutoffError: false,
+        shouldRefetch: true,
+        snippet: 'điểm danh',
+      },
+      {
+        code: 'VERSION_CONFLICT',
+        status: 409,
+        isCutoffError: false,
+        shouldRefetch: true,
+        snippet: 'trạng thái hiện tại',
+      },
+      {
+        code: 'NOT_FOUND',
+        status: 404,
+        isCutoffError: false,
+        shouldRefetch: true,
+        snippet: 'Không tìm thấy',
+      },
+      {
+        code: 'FORBIDDEN',
+        status: 403,
+        isCutoffError: false,
+        shouldRefetch: false,
+        snippet: 'không có quyền',
+      },
+      {
+        code: 'VALIDATION_FAILED',
+        status: 400,
+        isCutoffError: false,
+        shouldRefetch: false,
+        snippet: 'không hợp lệ',
+      },
+    ])(
+      'maps real ApiErrorException for $code with shouldRefetch=$shouldRefetch',
+      ({ code, status, isCutoffError, shouldRefetch, snippet }) => {
+        const err = new ApiErrorException(status, {
+          code,
+          message: code === 'VALIDATION_FAILED' ? 'Header Idempotency-Key không hợp lệ.' : 'Raw BE message',
+        });
+        const mapped = mapCancelError(err);
+        expect(mapped.code).toBe(code);
+        expect(mapped.isCutoffError).toBe(isCutoffError);
+        expect(mapped.shouldRefetch).toBe(shouldRefetch);
+        expect(mapped.message).toContain(snippet);
+      }
+    );
+
     it('maps CANCELLATION_CUTOFF_PASSED with isCutoffError: true', () => {
       const mapped = mapCancelError({ apiError: { code: 'CANCELLATION_CUTOFF_PASSED', message: 'raw' } });
       expect(mapped.code).toBe('CANCELLATION_CUTOFF_PASSED');
       expect(mapped.isCutoffError).toBe(true);
+      expect(mapped.shouldRefetch).toBe(true);
       expect(mapped.message).toContain('12 giờ');
     });
 
@@ -192,21 +308,25 @@ describe('cancelRules', () => {
       const checkedIn = mapCancelError({ apiError: { code: 'ALREADY_CHECKED_IN' } });
       expect(checkedIn.code).toBe('ALREADY_CHECKED_IN');
       expect(checkedIn.isCutoffError).toBe(false);
+      expect(checkedIn.shouldRefetch).toBe(true);
       expect(checkedIn.message).toContain('điểm danh');
 
       const conflict = mapCancelError({ apiError: { code: 'VERSION_CONFLICT' } });
       expect(conflict.code).toBe('VERSION_CONFLICT');
       expect(conflict.isCutoffError).toBe(false);
+      expect(conflict.shouldRefetch).toBe(true);
       expect(conflict.message).toContain('trạng thái hiện tại');
 
       const notFound = mapCancelError({ apiError: { code: 'NOT_FOUND' } });
       expect(notFound.code).toBe('NOT_FOUND');
       expect(notFound.isCutoffError).toBe(false);
+      expect(notFound.shouldRefetch).toBe(true);
       expect(notFound.message).toContain('Không tìm thấy');
 
       const forbidden = mapCancelError({ apiError: { code: 'FORBIDDEN' } });
       expect(forbidden.code).toBe('FORBIDDEN');
       expect(forbidden.isCutoffError).toBe(false);
+      expect(forbidden.shouldRefetch).toBe(false);
       expect(forbidden.message).toContain('không có quyền');
     });
 
