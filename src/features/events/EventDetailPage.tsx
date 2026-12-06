@@ -288,6 +288,7 @@ export const EventDetailPage: React.FC = () => {
             eventId={event.id}
             event={event}
             onRegistered={() => queryClient.invalidateQueries({ queryKey: ['event', id] })}
+            onCancelled={() => queryClient.invalidateQueries({ queryKey: ['event', id] })}
           />
 
           {isStudent && isPublished && (
