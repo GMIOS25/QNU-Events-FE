@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -151,5 +151,118 @@ describe('EventDetailPage publish flow [QE-65]', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(serverMessage);
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(eventsApi.publishEvent).not.toHaveBeenCalled();
+  });
+
+  it('shows GPS coordinates in preview modal, maps GPS_NOT_CONFIGURED error, and hides QR button for published GPS events [QE-55]', async () => {
+    const gpsDraft: EventDetail = {
+      ...draftEvent,
+      attendanceMethod: 'GPS',
+      gpsLat: 13.7589,
+      gpsLng: 109.2183,
+      allowedRadiusMeters: 75,
+    };
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValue(gpsDraft);
+    vi.mocked(eventsApi.previewEvent).mockResolvedValue({
+      event: gpsDraft,
+      previewVersion: PREVIEW_VERSION,
+    });
+    vi.mocked(eventsApi.publishEvent).mockRejectedValueOnce(
+      new ApiErrorException(409, { code: 'GPS_NOT_CONFIGURED', message: 'Server raw' })
+    );
+
+    renderDraftDetailPage();
+    await openPreviewModal();
+
+    expect(screen.getByText(/Điểm danh GPS:/i)).toBeInTheDocument();
+    expect(screen.getByText(/13\.758900/)).toBeInTheDocument();
+    expect(screen.getByText(/75 m/)).toBeInTheDocument();
+
+    await confirmAndPublish();
+
+    const banner = await screen.findByRole('alert');
+    expect(banner).toHaveTextContent('Sự kiện GPS chưa được cấu hình tọa độ tâm hoặc bán kính hợp lệ.');
+    expect(screen.queryByRole('button', { name: /Màn hình chiếu QR/i })).not.toBeInTheDocument();
+  });
+
+  it('hides "Màn hình chiếu QR" button for a published GPS event [QE-55]', async () => {
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValue({
+      ...draftEvent,
+      status: 'PUBLISHED',
+      attendanceMethod: 'GPS',
+      gpsLat: 13.7589,
+      gpsLng: 109.2183,
+      allowedRadiusMeters: 60,
+    });
+
+    renderDraftDetailPage();
+
+    expect(await screen.findByText('Hội thảo AI')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Màn hình chiếu QR/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the organizer, fee, evidence deadline and pools in the preview [QE-12]', async () => {
+    const richDraft: EventDetail = {
+      ...draftEvent,
+      bannerUrl: 'https://example.edu/banner.jpg',
+      organizerUnit: 'Khoa Công nghệ thông tin',
+      participationFee: 'Miễn phí',
+      participationConditions: 'Sinh viên toàn trường',
+      allowOfflineSync: false,
+      evidenceDeadline: '2026-12-16T11:15:00Z',
+      pools: [
+        {
+          id: 'pool-1',
+          scopeType: 'LOP',
+          scopeRef: 'K49CNTT1',
+          capacity: 30,
+          used: 0,
+          priority: 1,
+          allowOverflow: false,
+          isMandatory: false,
+        },
+        {
+          id: 'pool-2',
+          scopeType: 'ALL',
+          scopeRef: 'ALL',
+          capacity: 20,
+          used: 0,
+          priority: 2,
+          allowOverflow: true,
+          isMandatory: false,
+        },
+      ],
+    };
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValue(richDraft);
+    vi.mocked(eventsApi.previewEvent).mockResolvedValue({
+      event: richDraft,
+      previewVersion: PREVIEW_VERSION,
+    });
+
+    renderDraftDetailPage();
+    await openPreviewModal();
+
+    const modal = screen.getByRole('button', { name: /Xác nhận công bố/i }).closest('div.bg-white') as HTMLElement;
+    const previewBanner = within(modal).getByRole('img', { name: 'Banner sự kiện' });
+    expect(previewBanner).toHaveAttribute('src', 'https://example.edu/banner.jpg');
+
+    const summary = screen.getByText(/Đơn vị tổ chức:/i).closest('div') as HTMLElement;
+    expect(summary).toHaveTextContent('Khoa Công nghệ thông tin');
+    expect(summary).toHaveTextContent('Miễn phí');
+    expect(summary).toHaveTextContent('Điều kiện tham gia: Sinh viên toàn trường');
+    expect(summary).toHaveTextContent('Điểm danh khi mất mạng: Không được phép');
+    expect(summary).toHaveTextContent('Hạn nộp minh chứng:');
+    expect(summary).toHaveTextContent('Lớp K49CNTT1 (30 suất)');
+    expect(summary).toHaveTextContent('Toàn trường (20 suất)');
+  });
+
+  it('keeps the confirm controls outside the scrollable preview content [QE-12]', async () => {
+    renderDraftDetailPage();
+    const confirmButton = await openPreviewModal();
+
+    const scrollArea = screen.getByText(/Chỉ tiêu:/i).closest('div.overflow-y-auto');
+
+    expect(scrollArea).not.toBeNull();
+    expect(scrollArea).not.toContainElement(screen.getByRole('checkbox'));
+    expect(scrollArea).not.toContainElement(confirmButton);
   });
 });

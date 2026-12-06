@@ -4,11 +4,28 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { HistoryPage } from '../features/history';
 import * as eventsApi from '../api/events';
+import * as appealsApi from '../api/appeals';
 import type { HistoryItem, Page } from '../features/events/types';
+
+vi.mock('../api/appeals', () => ({
+  fetchMyAppeals: vi.fn(),
+  submitAppeal: vi.fn(),
+  escalateAppeal: vi.fn(),
+}));
 
 vi.mock('../api/events', () => ({
   fetchHistory: vi.fn(),
+  fetchAllHistory: vi.fn(),
 }));
+
+// KPI dùng fetchAllHistory; trong test cho nó đi qua fetchHistory (đã mock) để mỗi test chỉ cần
+// cấu hình một nguồn dữ liệu. Logic duyệt nhiều trang được test riêng ở historyApi.test.ts.
+function delegateFetchAllHistoryToFetchHistory() {
+  vi.mocked(eventsApi.fetchAllHistory).mockImplementation(async () => {
+    const page = await eventsApi.fetchHistory({ page: 0, size: 100 });
+    return page.content;
+  });
+}
 
 function renderHistoryPage() {
   const queryClient = new QueryClient({
@@ -32,6 +49,7 @@ function pageOf(items: HistoryItem[]): Page<HistoryItem> {
 describe('HistoryPage component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    delegateFetchAllHistoryToFetchHistory();
   });
 
   it('renders empty state when student has no event registrations', async () => {
@@ -252,13 +270,195 @@ describe('HistoryPage component', () => {
     const { queryClient } = renderHistoryPage();
     await screen.findByText(/Bạn chưa có lịch sử sự kiện nào/i);
 
-    const summaryCalls = () =>
-      vi.mocked(eventsApi.fetchHistory).mock.calls.filter(([params]) => params?.size === 1000).length;
+    const summaryCalls = () => vi.mocked(eventsApi.fetchAllHistory).mock.calls.length;
     expect(summaryCalls()).toBe(1);
 
     // AttendanceSlot / RegistrationSlot gọi đúng lệnh này khi thành công
     await queryClient.invalidateQueries({ queryKey: ['history'] });
 
     expect(summaryCalls()).toBe(2);
+  });
+
+  // ===================== QE-153 / QE-154: Evidence & Appeal, KPI =====================
+
+  const baseItem: HistoryItem = {
+    eventId: 'evt-base',
+    title: 'Sự kiện mẫu',
+    startAt: '2026-11-20T08:00:00Z',
+    location: 'Hội trường A',
+    registrationStatus: 'REGISTERED',
+    registeredAt: '2026-11-10T08:00:00Z',
+    attendanceStatus: 'NOT_CHECKED_IN',
+    method: 'EVIDENCE',
+    activityType: 'Tình nguyện',
+    activityPoints: 8,
+  };
+
+  it('[QE-154] PENDING evidence is not presented as accepted attendance', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'evt-pending',
+          title: 'Sự kiện chờ duyệt minh chứng',
+          attendanceStatus: 'PENDING',
+          attendanceAt: '2026-11-20T09:00:00Z',
+          evidenceStatus: 'PENDING',
+        },
+      ])
+    );
+
+    renderHistoryPage();
+
+    expect(await screen.findByText('Sự kiện chờ duyệt minh chứng')).toBeInTheDocument();
+    // Badge điểm danh là "Chờ duyệt", không phải "Đã điểm danh"
+    const attendanceLabel = screen.getByText('Điểm danh:').parentElement!;
+    expect(attendanceLabel).toHaveTextContent('Chờ duyệt');
+    expect(attendanceLabel).not.toHaveTextContent('Đã điểm danh');
+    expect(screen.getByTestId('evidence-status')).toHaveTextContent('Minh chứng đang chờ duyệt');
+    // Không hiện "Điểm danh lúc" (dành cho ACCEPTED) và không có điểm "+"
+    expect(screen.queryByText(/Điểm danh lúc:/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Ghi nhận lúc:/)).toBeInTheDocument();
+    expect(screen.queryByText('+8 điểm (Tình nguyện)')).not.toBeInTheDocument();
+    expect(screen.getByText('8 điểm (Tình nguyện)')).toBeInTheDocument();
+    // KPI: không tính PENDING vào "Đã điểm danh" và điểm
+    expect(screen.getByText('+0 đ')).toBeInTheDocument();
+  });
+
+  it('[QE-153] shows rejected evidence with reason and appeal status with round', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'evt-rejected',
+          title: 'Sự kiện minh chứng bị từ chối',
+          attendanceStatus: 'REJECTED',
+          evidenceStatus: 'REJECTED',
+          evidenceRejectionReason: 'Ảnh không rõ mặt',
+          appealStatus: 'PENDING',
+          appealRound: 2,
+        },
+      ])
+    );
+
+    renderHistoryPage();
+
+    expect(await screen.findByText('Sự kiện minh chứng bị từ chối')).toBeInTheDocument();
+    expect(screen.getByText('Điểm danh:').parentElement!).toHaveTextContent('Bị từ chối');
+    expect(screen.getByTestId('evidence-status')).toHaveTextContent('Minh chứng bị từ chối');
+    expect(screen.getByText('Lý do từ chối: Ảnh không rõ mặt')).toBeInTheDocument();
+    expect(screen.getByTestId('appeal-status')).toHaveTextContent('Khiếu nại vòng 2: đang xử lý');
+  });
+
+  it('[QE-153] hides evidence/appeal block when the optional fields are absent', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(pageOf([{ ...baseItem, title: 'Sự kiện không minh chứng' }]));
+
+    renderHistoryPage();
+
+    expect(await screen.findByText('Sự kiện không minh chứng')).toBeInTheDocument();
+    expect(screen.queryByTestId('evidence-status')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('appeal-status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Lý do từ chối/)).not.toBeInTheDocument();
+  });
+
+  it('[QE-153] offers PENDING and REJECTED attendance filters', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(pageOf([]));
+
+    renderHistoryPage();
+    await screen.findByText(/Bạn chưa có lịch sử sự kiện nào/i);
+
+    fireEvent.change(screen.getByLabelText(/Trạng thái điểm danh/i), { target: { value: 'PENDING' } });
+    expect(eventsApi.fetchHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ attendanceStatus: 'PENDING', page: 0 })
+    );
+
+    fireEvent.change(screen.getByLabelText(/Trạng thái điểm danh/i), { target: { value: 'REJECTED' } });
+    expect(eventsApi.fetchHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ attendanceStatus: 'REJECTED', page: 0 })
+    );
+  });
+
+  it('[QE-153] KPI excludes CANCELLED registrations and counts only ACCEPTED attendance', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        { ...baseItem, eventId: 'e1', title: 'E1', attendanceStatus: 'ACCEPTED', activityPoints: 10 },
+        { ...baseItem, eventId: 'e2', title: 'E2', attendanceStatus: 'PENDING', activityPoints: 5 },
+        { ...baseItem, eventId: 'e3', title: 'E3', registrationStatus: 'CANCELLED', activityPoints: 7 },
+      ])
+    );
+
+    renderHistoryPage();
+    expect(await screen.findByText('E1')).toBeInTheDocument();
+
+    // Nhãn KPI là thẻ <p>; cùng chữ còn xuất hiện ở badge/option nên lọc theo thẻ
+    const kpiValue = (label: string) =>
+      screen.getAllByText(label).find((el) => el.tagName === 'P')?.nextElementSibling?.textContent;
+    expect(kpiValue('Đã đăng ký')).toBe('2'); // E1 + E2, bỏ E3 CANCELLED
+    expect(kpiValue('Đã điểm danh')).toBe('1'); // chỉ E1 ACCEPTED
+    expect(kpiValue('Điểm tích lũy')).toBe('+10 đ'); // không cộng PENDING (5) hay CANCELLED (7)
+  });
+
+  // ===================== QE-156: nút khiếu nại trên lịch sử =====================
+
+  it('[QE-156] shows "Gửi khiếu nại" only for started, not-accepted events without an appeal', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        { ...baseItem, eventId: 'past', title: 'Đã qua chưa điểm danh', startAt: '2026-01-01T00:00:00Z' },
+        { ...baseItem, eventId: 'ok', title: 'Đã điểm danh', startAt: '2026-01-01T00:00:00Z', attendanceStatus: 'ACCEPTED' },
+        { ...baseItem, eventId: 'future', title: 'Sắp diễn ra', startAt: '2999-01-01T00:00:00Z' },
+      ])
+    );
+
+    renderHistoryPage();
+    expect(await screen.findByText('Đã qua chưa điểm danh')).toBeInTheDocument();
+
+    expect(screen.getAllByRole('button', { name: 'Gửi khiếu nại' })).toHaveLength(1);
+  });
+
+  it('[QE-156] opens the appeal modal with the timeline for an existing appeal', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'appealed',
+          title: 'Sự kiện đang khiếu nại',
+          startAt: '2026-01-01T00:00:00Z',
+          appealStatus: 'PENDING',
+          appealRound: 1,
+        },
+      ])
+    );
+    vi.mocked(appealsApi.fetchMyAppeals).mockResolvedValue({
+      content: [
+        {
+          id: 'ap-1',
+          eventId: 'appealed',
+          eventTitle: 'Sự kiện đang khiếu nại',
+          round: 1,
+          category: 'ATTENDANCE_MISSING',
+          assignedRole: 'CVHT',
+          status: 'PENDING',
+          reason: 'Tôi có mặt nhưng quét lỗi',
+          t0At: '2026-01-01T00:00:00Z',
+          deadlineAt: '2026-01-06T16:59:59Z',
+          createdAt: '2026-01-02T00:00:00Z',
+          canEscalate: false,
+        },
+      ],
+      totalElements: 1,
+      totalPages: 1,
+      size: 10,
+      number: 0,
+    });
+
+    renderHistoryPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem khiếu nại' }));
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(await screen.findByTestId('appeal-r1-decision')).toHaveTextContent('Đang chờ xử lý');
+    expect(appealsApi.fetchMyAppeals).toHaveBeenCalledWith({ eventId: 'appealed', size: 10 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

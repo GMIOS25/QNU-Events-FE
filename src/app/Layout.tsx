@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   CalendarCheck,
   Calendar,
+  ClipboardCheck,
   History,
   PlusCircle,
   LogOut,
@@ -15,6 +16,8 @@ import {
   PanelLeft,
   ShieldCheck,
   GraduationCap,
+  ClipboardList,
+  MessageSquareWarning,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -30,7 +33,9 @@ interface SidebarContentProps {
   user: UserInfo | null;
   isOwner: boolean;
   isStudent: boolean;
+  isBcs: boolean;
   isCvht: boolean;
+  isAdmin: boolean;
   pathname: string;
   onNavigate?: () => void;
   onLogoutAll: () => void;
@@ -40,7 +45,9 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   user,
   isOwner,
   isStudent,
+  isBcs,
   isCvht,
+  isAdmin,
   pathname,
   onNavigate,
   onLogoutAll,
@@ -51,6 +58,10 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
   const isHistoryActive = pathname === '/history';
+  const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
+  const isAssignmentsActive = pathname === '/admin/assignments';
+  const isAdvisorAppealsActive = pathname === '/advisor/appeals';
+  const isOwnerAppealsActive = pathname === '/owner/appeals';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -65,7 +76,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       <div className="rounded-xl p-3.5 bg-[#E5F4FC]/70 border border-[#0789B7]/20">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-lg bg-[#0789B7] text-white flex items-center justify-center shrink-0">
-            {isOwner ? (
+            {isOwner || (!isCvht && isAdmin) ? (
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             ) : (
               <GraduationCap className="w-5 h-5" aria-hidden="true" />
@@ -77,7 +88,11 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 ? 'Không gian tổ chức sự kiện'
                 : isCvht
                   ? 'Không gian cố vấn học tập'
-                  : 'Không gian sinh viên'}
+                  : isBcs
+                    ? 'Không gian ban cán sự'
+                  : isAdmin
+                    ? 'Không gian quản trị hệ thống'
+                    : 'Không gian sinh viên'}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
@@ -107,6 +122,28 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           </div>
         </div>
 
+        {(isCvht || isOwner) && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              KHIẾU NẠI
+            </p>
+            <div className="space-y-1">
+              {isCvht && (
+                <Link to="/advisor/appeals" onClick={onNavigate} className={navLinkClass(isAdvisorAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Khiếu nại vòng 1</span>
+                </Link>
+              )}
+              {isOwner && (
+                <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Phúc khảo & miễn no-show</span>
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
+
         {isStudent && (
           <div>
             <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
@@ -116,6 +153,38 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               <Link to="/history" onClick={onNavigate} className={navLinkClass(isHistoryActive)}>
                 <History className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Lịch sử điểm danh</span>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {isBcs && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              DUYỆT
+            </p>
+            <div className="space-y-1">
+              <Link to="/review" onClick={onNavigate} className={navLinkClass(isReviewActive)}>
+                <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Duyệt minh chứng</span>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {isAdmin && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              QUẢN TRỊ
+            </p>
+            <div className="space-y-1">
+              <Link
+                to="/admin/assignments"
+                onClick={onNavigate}
+                className={navLinkClass(isAssignmentsActive)}
+              >
+                <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Phân công BCS / CVHT</span>
               </Link>
             </div>
           </div>
@@ -152,7 +221,9 @@ export const Layout: React.FC = () => {
 
   const isOwner = hasRole('EVENT_OWNER');
   const isStudent = hasRole('STUDENT');
+  const isBcs = hasRole('CLASS_REPRESENTATIVE');
   const isCvht = hasRole('CVHT');
+  const isAdmin = hasRole('SYSTEM_ADMIN');
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -283,7 +354,9 @@ export const Layout: React.FC = () => {
               user={user}
               isOwner={isOwner}
               isStudent={isStudent}
+              isBcs={isBcs}
               isCvht={isCvht}
+              isAdmin={isAdmin}
               pathname={location.pathname}
               onLogoutAll={() => {
                 setLogoutAllMode(true);
@@ -317,7 +390,9 @@ export const Layout: React.FC = () => {
                 user={user}
                 isOwner={isOwner}
                 isStudent={isStudent}
+                isBcs={isBcs}
                 isCvht={isCvht}
+                isAdmin={isAdmin}
                 pathname={location.pathname}
                 onNavigate={() => setMobileDrawerPath(null)}
                 onLogoutAll={() => {
@@ -370,6 +445,20 @@ export const Layout: React.FC = () => {
           </Link>
         )}
 
+        {isBcs && (
+          <Link
+            to="/review"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/review' || location.pathname.startsWith('/review/')
+                ? 'text-[#0789B7]'
+                : 'text-[#73899B]'
+            }`}
+          >
+            <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
+            <span>Duyệt</span>
+          </Link>
+        )}
+
         {isOwner && (
           <Link
             to="/events/new"
@@ -379,6 +468,30 @@ export const Layout: React.FC = () => {
           >
             <PlusCircle className="w-5 h-5" aria-hidden="true" />
             <span>Tạo mới</span>
+          </Link>
+        )}
+
+        {/* Tài khoản có cả CVHT và EVENT_OWNER cần 2 lối vào riêng (review FE #34) */}
+        {isCvht && (
+          <Link
+            to="/advisor/appeals"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/advisor/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>{isOwner ? 'KN vòng 1' : 'Khiếu nại'}</span>
+          </Link>
+        )}
+        {isOwner && (
+          <Link
+            to="/owner/appeals"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/owner/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>{isCvht ? 'Phúc khảo' : 'Khiếu nại'}</span>
           </Link>
         )}
 

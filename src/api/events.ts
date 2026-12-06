@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import { createIdempotencyKey } from '../lib/idempotency';
 import type {
+  ActivityCategory,
   EventUpsert,
   EventSummary,
   EventDetail,
@@ -13,6 +14,10 @@ import type {
   MyRegistrationResponse,
   EventQrResponse,
   CheckInResponse,
+  GpsCheckInRequest,
+  GpsCheckInResponse,
+  EvidenceCheckInResponse,
+  ProxyEvidenceCheckInResponse,
   MyAttendanceResponse,
   HistoryItem,
   HistoryFilterParams,
@@ -62,6 +67,10 @@ export async function fetchClasses(): Promise<OrgClass[]> {
   return apiClient<OrgClass[]>('/api/v1/classes');
 }
 
+export async function fetchActivityCategories(): Promise<ActivityCategory[]> {
+  return apiClient<ActivityCategory[]>('/api/v1/activity-categories');
+}
+
 export async function registerEvent(eventId: string, key?: string): Promise<RegistrationResponse> {
   const idempotencyKey = key || createIdempotencyKey();
   return apiClient<RegistrationResponse>(`/api/v1/events/${eventId}/registrations`, {
@@ -87,6 +96,51 @@ export async function checkInQr(eventId: string, token: string, key?: string): P
   });
 }
 
+export async function checkInGps(
+  eventId: string,
+  payload: GpsCheckInRequest,
+  key?: string
+): Promise<GpsCheckInResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  return apiClient<GpsCheckInResponse>(`/api/v1/events/${eventId}/attendance/gps`, {
+    method: 'POST',
+    idempotencyKey,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitEvidence(
+  eventId: string,
+  file: File,
+  key?: string
+): Promise<EvidenceCheckInResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiClient<EvidenceCheckInResponse>(`/api/v1/events/${eventId}/attendance/evidence`, {
+    method: 'POST',
+    idempotencyKey,
+    body: formData,
+  });
+}
+
+export async function submitProxyEvidence(
+  eventId: string,
+  studentCode: string,
+  file: File,
+  key?: string
+): Promise<ProxyEvidenceCheckInResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const formData = new FormData();
+  formData.append('studentCode', studentCode.trim());
+  formData.append('file', file);
+  return apiClient<ProxyEvidenceCheckInResponse>(`/api/v1/events/${eventId}/attendance/proxy`, {
+    method: 'POST',
+    idempotencyKey,
+    body: formData,
+  });
+}
+
 export async function fetchMyAttendance(eventId: string): Promise<MyAttendanceResponse> {
   return apiClient<MyAttendanceResponse>(`/api/v1/events/${eventId}/attendance/me`);
 }
@@ -104,4 +158,25 @@ export async function fetchHistory(params?: HistoryFilterParams): Promise<Page<H
 
   const qs = query.toString();
   return apiClient<Page<HistoryItem>>(`/api/v1/me/history${qs ? `?${qs}` : ''}`);
+}
+
+export const HISTORY_SUMMARY_PAGE_SIZE = 100;
+
+/**
+ * Tải toàn bộ lịch sử của sinh viên bằng cách duyệt lần lượt từng trang (không cắt cứng số dòng).
+ * Dùng cho KPI tổng quan vì BE chưa có endpoint tổng hợp (QE-58).
+ */
+export async function fetchAllHistory(pageSize = HISTORY_SUMMARY_PAGE_SIZE): Promise<HistoryItem[]> {
+  const items: HistoryItem[] = [];
+  let page = 0;
+  let totalPages = 1;
+  while (page < totalPages) {
+    const result = await fetchHistory({ page, size: pageSize });
+    items.push(...result.content);
+    totalPages = result.totalPages;
+    // Phòng trường hợp server trả trang rỗng bất thường: dừng để không lặp vô hạn.
+    if (result.content.length === 0) break;
+    page += 1;
+  }
+  return items;
 }

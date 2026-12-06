@@ -7,7 +7,10 @@ import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { EventQrPage } from '../features/events/EventQrPage';
+import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
+import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
+import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
 
 export const router = createBrowserRouter([
   {
@@ -55,6 +58,40 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['STUDENT']}>
             <HistoryPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'review',
+        element: (
+          <RequireRole roles={['CLASS_REPRESENTATIVE']}>
+            <EvidenceReviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'admin/assignments',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <ClassAssignmentsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // V-01: CVHT xử lý khiếu nại vòng 1 (QE-159)
+        path: 'advisor/appeals',
+        element: (
+          <RequireRole roles={['CVHT']}>
+            <AppealReviewPage role="CVHT" />
+          </RequireRole>
+        ),
+      },
+      {
+        // O-06: Event Owner xử lý phúc khảo vòng 2 & NO_SHOW_WAIVER (QE-159)
+        path: 'owner/appeals',
+        element: (
+          <RequireRole roles={['EVENT_OWNER']}>
+            <AppealReviewPage role="EVENT_OWNER" />
           </RequireRole>
         ),
       },

@@ -1,0 +1,82 @@
+// Hợp đồng khiếu nại 2 vòng — BE docs/api/sprint2-contract.md §6 (QE-59, A-REV-07)
+
+export type AppealCategory =
+  | 'ATTENDANCE_MISSING'
+  | 'EVIDENCE_REJECTED'
+  | 'GPS_OR_QR_ERROR'
+  | 'NO_SHOW_WAIVER'
+  | 'OTHER';
+
+export type AppealStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
+
+export type AppealRole = 'CVHT' | 'EVENT_OWNER';
+
+export interface AppealDto {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  attendanceId?: string;
+  round: 1 | 2;
+  parentAppealId?: string; // Vòng 2 trỏ về đơn Vòng 1
+  category: AppealCategory;
+  assignedRole: AppealRole;
+  status: AppealStatus;
+  reason: string;
+  t0At: string;
+  deadlineAt: string; // Hạn nộp của vòng này
+  createdAt: string;
+  decidedAt?: string;
+  decidedRole?: AppealRole;
+  decisionNote?: string;
+  // Server tính (R9), phục vụ timeline đếm ngược phía FE
+  canEscalate: boolean;
+  escalateDeadlineAt?: string; // min(decidedAt + 3 ngày, t0At + 30 ngày), 23:59:59 GMT+7
+  // Chỉ trả cho người xử lý (GET /advisor/appeals, GET /owner/appeals); không có email cá nhân.
+  student?: { studentCode: string; fullName: string };
+
+  // ---- QE-158/QE-159 (BE PR #78): chỉ trả cho người xử lý; vắng mặt thì FE ẩn phần tương ứng ----
+  // Minh chứng mới nhất còn bản online của SV cho sự kiện (theo attendanceId của đơn nếu có),
+  // dùng để mở GET /api/v1/review/evidences/{evidenceId}/file (REQ-REV-015).
+  evidenceId?: string;
+  // Tóm tắt Vòng 1, chỉ có ở đơn Vòng 2. Vòng 2 chỉ tồn tại khi CVHT đã bác Vòng 1.
+  parentReason?: string; // Lý do SV nộp ở Vòng 1
+  parentDecisionNote?: string; // Ghi chú CVHT khi từ chối Vòng 1
+  parentDecidedAt?: string; // Thời điểm CVHT ra quyết định Vòng 1
+}
+
+export type AppealDecision = 'ACCEPTED' | 'REJECTED';
+
+export interface DecideAppealRequest {
+  decision: AppealDecision;
+  note?: string; // Bắt buộc khi REJECTED (1..2000 ký tự), tùy chọn khi ACCEPTED (A-REV-13..17)
+}
+
+export interface ReviewQueueQuery {
+  status?: AppealStatus;
+  eventId?: string;
+  page?: number;
+  size?: number;
+}
+
+export const DECISION_NOTE_MAX = 2000;
+
+export interface CreateAppealRequest {
+  category: AppealCategory;
+  attendanceId?: string; // Bắt buộc khi category = EVIDENCE_REJECTED
+  reason: string;
+}
+
+export interface EscalateAppealRequest {
+  reason: string;
+}
+
+export interface MyAppealsQuery {
+  eventId?: string;
+  status?: AppealStatus;
+  page?: number;
+  size?: number;
+}
+
+// A-REV-09: reason bắt buộc 10..2000 ký tự
+export const APPEAL_REASON_MIN = 10;
+export const APPEAL_REASON_MAX = 2000;

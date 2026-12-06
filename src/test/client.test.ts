@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   apiClient,
+  apiClientBlob,
   ApiErrorException,
   setOnUnauthorizedHandler,
   setTokenProvider,
@@ -160,5 +161,101 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
     expect(calls[1].url).toBe('/api/v1/auth/refresh');
     expect(calls[1].xsrf).toBe('csrf-secret-123');
     expect(calls[2].auth).toBe('Bearer fresh-rotated-token');
+  });
+
+  it('omits Content-Type header when request body is FormData so browser sets multipart boundary (QE-42)', async () => {
+    let sentContentType: string | null = 'unset';
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      sentContentType = headers.get('Content-Type');
+      return new Response(JSON.stringify({ attendanceId: 'a1', evidenceId: 'e1', status: 'PENDING' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const formData = new FormData();
+    formData.append('file', new File([new Uint8Array([0xff, 0xd8, 0xff])], 'a.jpg', { type: 'image/jpeg' }));
+    const res = await apiClient<{ status: string }>('/api/v1/events/1/attendance/evidence', {
+      method: 'POST',
+      idempotencyKey: 'idem-form-1',
+      body: formData,
+    });
+
+    expect(res.status).toBe('PENDING');
+    expect(sentContentType).toBeNull();
+  });
+
+  it('apiClientBlob sends Bearer token with credentials include and cache no-store, and retries once after 401 refresh (QE-43)', async () => {
+    let currentToken = 'expired-blob-token';
+    setTokenProvider(() => currentToken);
+    document.cookie = 'XSRF-TOKEN=blob-xsrf-123; path=/';
+
+    const calls: Array<{ url: string; cache?: RequestCache; credentials?: RequestCredentials; auth?: string | null }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        cache: init?.cache,
+        credentials: init?.credentials,
+        auth: headers.get('Authorization'),
+      });
+
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        currentToken = 'fresh-blob-token';
+        return new Response(
+          JSON.stringify({
+            accessToken: currentToken,
+            expiresAt: '2026-12-06T00:00:00Z',
+            user: { id: 'bcs-1', loginId: 'bcs01', fullName: 'BCS 1', roles: ['CLASS_REPRESENTATIVE'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (headers.get('Authorization') === 'Bearer expired-blob-token') {
+        return new Response(
+          JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' },
+      });
+    });
+
+    const blob = await apiClientBlob('/api/v1/review/evidences/ev-1/file');
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.size).toBe(4);
+    expect(calls[0]).toMatchObject({
+      url: '/api/v1/review/evidences/ev-1/file',
+      cache: 'no-store',
+      credentials: 'include',
+      auth: 'Bearer expired-blob-token',
+    });
+    expect(calls[1].url).toBe('/api/v1/auth/refresh');
+    expect(calls[2].auth).toBe('Bearer fresh-blob-token');
+  });
+
+  it('apiClientBlob throws ApiErrorException on 403/404 without triggering onUnauthorizedHandler (QE-43)', async () => {
+    const onUnauthorized = vi.fn();
+    setOnUnauthorizedHandler(onUnauthorized);
+    setTokenProvider(() => 'valid-token');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 'NOT_FOUND', message: 'Không tìm thấy tệp minh chứng.' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    await expect(apiClientBlob('/api/v1/review/evidences/ev-missing/file')).rejects.toMatchObject({
+      status: 404,
+      apiError: { code: 'NOT_FOUND' },
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });

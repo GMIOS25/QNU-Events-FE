@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { fetchHistory } from '../../api/events';
+import { fetchHistory, fetchAllHistory } from '../../api/events';
 import type { HistoryFilterParams, HistoryItem } from '../events/types';
 import { StatusBadge } from '../../components/StatusBadge';
 import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../lib/time';
+import { AppealModal } from '../appeal/AppealModal';
+import { canOpenNewAppeal } from '../appeal/appealRules';
 import {
   History,
   Award,
@@ -19,6 +21,7 @@ import {
   ChevronRight,
   RotateCcw,
   RefreshCw,
+  MessageSquareWarning,
 } from 'lucide-react';
 
 const ATTENDANCE_METHOD_LABELS: Record<HistoryItem['method'], string> = {
@@ -30,6 +33,40 @@ const ATTENDANCE_METHOD_LABELS: Record<HistoryItem['method'], string> = {
   PROXY_EVIDENCE: 'Điểm danh thay (minh chứng)',
 };
 
+const EVIDENCE_STATUS_LABELS: Record<NonNullable<HistoryItem['evidenceStatus']>, string> = {
+  PENDING: 'Minh chứng đang chờ duyệt',
+  ACCEPTED: 'Minh chứng đã được duyệt',
+  REJECTED: 'Minh chứng bị từ chối',
+};
+
+const APPEAL_STATUS_LABELS: Record<NonNullable<HistoryItem['appealStatus']>, string> = {
+  PENDING: 'đang xử lý',
+  ACCEPTED: 'được chấp nhận',
+  REJECTED: 'bị bác',
+  EXPIRED: 'hết hạn',
+};
+
+const STATUS_TONE: Record<'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED', string> = {
+  PENDING: 'bg-sky-50 text-sky-800 border-sky-200',
+  ACCEPTED: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  REJECTED: 'bg-red-50 text-red-800 border-red-200',
+  EXPIRED: 'bg-slate-100 text-slate-700 border-slate-300',
+};
+
+/**
+ * KPI tổng quan (QE-153):
+ * - "Đã đăng ký": không đếm các đăng ký đã CANCELLED.
+ * - "Đã điểm danh" / điểm: chỉ tính ACCEPTED (PENDING/REJECTED không được coi là đã điểm danh).
+ */
+export function computeHistoryKpis(items: HistoryItem[]) {
+  const accepted = items.filter((item) => item.attendanceStatus === 'ACCEPTED');
+  return {
+    totalRegistered: items.filter((item) => item.registrationStatus !== 'CANCELLED').length,
+    totalAttended: accepted.length,
+    totalPoints: accepted.reduce((sum, item) => sum + (item.activityPoints || 0), 0),
+  };
+}
+
 export const HistoryPage: React.FC = () => {
   const [attendanceStatus, setAttendanceStatus] = useState<string>('ALL');
   const [upcoming, setUpcoming] = useState<string>('ALL');
@@ -39,6 +76,9 @@ export const HistoryPage: React.FC = () => {
   const [activityType, setActivityType] = useState<string>('');
   const [debouncedActivityType, setDebouncedActivityType] = useState<string>('');
   const [page, setPage] = useState<number>(0);
+  const [appealItem, setAppealItem] = useState<HistoryItem | null>(null);
+  // Chỉ dùng để ẩn nút khiếu nại với sự kiện chưa bắt đầu; điều kiện thật do server kiểm tra.
+  const [nowMs] = useState(() => Date.now());
 
   // Debounce academicYear and activityType inputs (~350ms) to avoid firing API requests on every keystroke
   useEffect(() => {
@@ -73,13 +113,13 @@ export const HistoryPage: React.FC = () => {
 
   // Query cho tổng quan KPI tích lũy (không bị phụ thuộc vào bộ lọc trang hiện tại).
   // Đặt dưới tiền tố ['history'] để invalidateQueries({ queryKey: ['history'] }) sau khi
-  // đăng ký / điểm danh cũng làm mới KPI.
+  // đăng ký / điểm danh cũng làm mới KPI. Tải toàn bộ theo từng trang, không cắt cứng (QE-153).
   const {
-    data: summaryData,
+    data: summaryItems,
     refetch: refetchSummary,
   } = useQuery({
     queryKey: ['history', 'summary'],
-    queryFn: () => fetchHistory({ size: 1000 }),
+    queryFn: () => fetchAllHistory(),
     staleTime: 30000,
   });
 
@@ -87,19 +127,8 @@ export const HistoryPage: React.FC = () => {
   const totalElements = pageData?.totalElements ?? historyItems.length;
   const totalPages = pageData?.totalPages ?? 0;
 
-  // Dữ liệu KPI tích lũy toàn bộ
-  const allSummaryItems = summaryData?.content ?? [];
-  const totalRegistered = summaryData?.totalElements ?? totalElements;
-  const totalAttended = summaryData
-    ? allSummaryItems.filter((item) => item.attendanceStatus === 'ACCEPTED').length
-    : historyItems.filter((item) => item.attendanceStatus === 'ACCEPTED').length;
-  const totalPoints = summaryData
-    ? allSummaryItems
-        .filter((item) => item.attendanceStatus === 'ACCEPTED')
-        .reduce((sum, item) => sum + (item.activityPoints || 0), 0)
-    : historyItems
-        .filter((item) => item.attendanceStatus === 'ACCEPTED')
-        .reduce((sum, item) => sum + (item.activityPoints || 0), 0);
+  // Dữ liệu KPI tích lũy toàn bộ (khi chưa tải xong KPI thì tạm tính trên trang hiện tại)
+  const { totalRegistered, totalAttended, totalPoints } = computeHistoryKpis(summaryItems ?? historyItems);
 
   const isYearEntered = Boolean(academicYear.trim());
 
@@ -212,6 +241,8 @@ export const HistoryPage: React.FC = () => {
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="ACCEPTED">Đã điểm danh</option>
+              <option value="PENDING">Chờ duyệt</option>
+              <option value="REJECTED">Bị từ chối</option>
               <option value="NOT_CHECKED_IN">Chưa điểm danh</option>
             </select>
           </div>
@@ -351,7 +382,43 @@ export const HistoryPage: React.FC = () => {
                           {ATTENDANCE_METHOD_LABELS[item.method] ?? item.method}
                         </span>
                       )}
+                      {/* PENDING/REJECTED: hiện thời điểm nộp nhưng KHÔNG dùng màu/nhãn "đã điểm danh" */}
+                      {(item.attendanceStatus === 'PENDING' || item.attendanceStatus === 'REJECTED') &&
+                        item.attendanceAt && (
+                          <span>
+                            Ghi nhận lúc: {formatDateTime(item.attendanceAt)} ·{' '}
+                            {ATTENDANCE_METHOD_LABELS[item.method] ?? item.method}
+                          </span>
+                        )}
                     </div>
+
+                    {/* QE-153: trạng thái minh chứng & khiếu nại (REQ-REV-009, REQ-REV-013) */}
+                    {(item.evidenceStatus || item.appealStatus) && (
+                      <div className="flex flex-wrap items-start gap-2 text-xs">
+                        {item.evidenceStatus && (
+                          <span
+                            data-testid="evidence-status"
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full border font-medium ${STATUS_TONE[item.evidenceStatus]}`}
+                          >
+                            {EVIDENCE_STATUS_LABELS[item.evidenceStatus]}
+                          </span>
+                        )}
+                        {item.appealStatus && (
+                          <span
+                            data-testid="appeal-status"
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full border font-medium ${STATUS_TONE[item.appealStatus]}`}
+                          >
+                            Khiếu nại{item.appealRound ? ` vòng ${item.appealRound}` : ''}:{' '}
+                            {APPEAL_STATUS_LABELS[item.appealStatus]}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {item.evidenceStatus === 'REJECTED' && item.evidenceRejectionReason && (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+                        Lý do từ chối: {item.evidenceRejectionReason}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -366,6 +433,29 @@ export const HistoryPage: React.FC = () => {
                         <Award className="w-3.5 h-3.5 text-slate-400" />
                         {item.activityPoints} điểm ({item.activityType})
                       </span>
+                    )}
+
+                    {/* QE-156: khiếu nại vòng 1 / xem tiến trình & phúc khảo vòng 2 */}
+                    {item.appealStatus ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setAppealItem(item)}
+                        icon={<MessageSquareWarning className="w-3.5 h-3.5" />}
+                      >
+                        Xem khiếu nại
+                      </Button>
+                    ) : (
+                      canOpenNewAppeal(item, nowMs) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setAppealItem(item)}
+                          icon={<MessageSquareWarning className="w-3.5 h-3.5" />}
+                        >
+                          Gửi khiếu nại
+                        </Button>
+                      )
                     )}
 
                     <Link to={`/events/${item.eventId}`}>
@@ -432,6 +522,8 @@ export const HistoryPage: React.FC = () => {
           }
         />
       )}
+
+      {appealItem && <AppealModal item={appealItem} onClose={() => setAppealItem(null)} />}
     </div>
   );
 };
