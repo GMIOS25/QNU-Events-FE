@@ -55,6 +55,12 @@ export function toLocalDateTimeInput(isoString: string | undefined | null): stri
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export function isPastTimestamp(isoString?: string | null): boolean {
+  if (!isoString) return false;
+  const ms = Date.parse(isoString);
+  if (Number.isNaN(ms)) return false;
+  return Date.now() > ms;
+}
 
 export interface Countdown {
   expired: boolean;

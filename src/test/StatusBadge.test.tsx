@@ -18,6 +18,11 @@ describe('StatusBadge component', () => {
     expect(screen.getByText('Đã đăng ký')).toBeInTheDocument();
   });
 
+  it('renders status text for WAITING_LIST', () => {
+    render(<StatusBadge status="WAITING_LIST" />);
+    expect(screen.getByText('Danh sách chờ')).toBeInTheDocument();
+  });
+
   it('renders PENDING with amber styling and NOT green (NFR-SAFE-001)', () => {
     const { container } = render(<StatusBadge status="PENDING" />);
     expect(screen.getByText('Chờ duyệt')).toBeInTheDocument();
