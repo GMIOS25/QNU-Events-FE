@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ImageOff, RefreshCw } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { ApiErrorException } from '../../../api/client';
-import { fetchEvidenceFile } from '../../../api/files';
+import { fetchEvidenceFileBlob } from '../../evidence/reviewApi';
 
 interface EvidenceImageProps {
   evidenceId: string;
@@ -24,7 +24,7 @@ export const EvidenceImage: React.FC<EvidenceImageProps> = ({ evidenceId, studen
     setError(null);
     setUrl(null);
 
-    fetchEvidenceFile(evidenceId, controller.signal)
+    fetchEvidenceFileBlob(evidenceId, controller.signal)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -74,6 +74,8 @@ export const EvidenceImage: React.FC<EvidenceImageProps> = ({ evidenceId, studen
       src={url}
       alt={`Ảnh minh chứng của ${studentName}`}
       draggable={false}
+      // Luồng ảnh hỏng (tệp lỗi/không giải mã được): chuyển sang khối lỗi có nút "Tải lại ảnh"
+      onError={() => setError('Ảnh minh chứng bị lỗi, không hiển thị được.')}
       className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 object-contain"
     />
   );

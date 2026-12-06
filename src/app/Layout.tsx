@@ -471,15 +471,27 @@ export const Layout: React.FC = () => {
           </Link>
         )}
 
-        {(isCvht || isOwner) && (
+        {/* Tài khoản có cả CVHT và EVENT_OWNER cần 2 lối vào riêng (review FE #34) */}
+        {isCvht && (
           <Link
-            to={isCvht ? '/advisor/appeals' : '/owner/appeals'}
+            to="/advisor/appeals"
             className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
-              location.pathname.endsWith('/appeals') ? 'text-[#0789B7]' : 'text-[#73899B]'
+              location.pathname === '/advisor/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
             }`}
           >
             <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
-            <span>Khiếu nại</span>
+            <span>{isOwner ? 'KN vòng 1' : 'Khiếu nại'}</span>
+          </Link>
+        )}
+        {isOwner && (
+          <Link
+            to="/owner/appeals"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/owner/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>{isCvht ? 'Phúc khảo' : 'Khiếu nại'}</span>
           </Link>
         )}
 

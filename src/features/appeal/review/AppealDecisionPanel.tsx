@@ -21,6 +21,14 @@ export function acceptEffectText(appeal: AppealDto): string {
     : 'Chấp nhận sẽ ghi nhận sinh viên đã điểm danh và gỡ chế tài no-show của sự kiện này.';
 }
 
+/** Lỗi khiến đơn không còn xử lý được ở phiên này: phải khóa cụm nút quyết định. */
+export function isFinalDecisionError(err: unknown): boolean {
+  return (
+    err instanceof ApiErrorException &&
+    ['VERSION_CONFLICT', 'FORBIDDEN', 'NOT_FOUND'].includes(err.apiError.code)
+  );
+}
+
 export function decisionErrorMessage(err: unknown): string {
   if (!(err instanceof ApiErrorException)) return 'Không thể kết nối máy chủ. Vui lòng thử lại.';
   const { code, message, details } = err.apiError;
@@ -46,7 +54,10 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
   const [noteError, setNoteError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [decided, setDecided] = useState<AppealDto | null>(null);
+  // Đơn đã được người khác xử lý / mất quyền: khóa nút, chờ dữ liệu mới từ hàng chờ (review FE #34)
+  const [locked, setLocked] = useState(false);
   const current = decided ?? appeal;
+  const canDecide = current.status === 'PENDING' && !locked;
   const studentName = current.student?.fullName ?? 'Sinh viên';
 
   const mutation = useMutation({
@@ -59,6 +70,7 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
     },
     onError: (err) => {
       setSubmitError(decisionErrorMessage(err));
+      if (isFinalDecisionError(err)) setLocked(true);
       queryClient.invalidateQueries({ queryKey: ['review-appeals', role] });
     },
   });
@@ -146,7 +158,7 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
           </p>
         )}
 
-        {current.status === 'PENDING' ? (
+        {canDecide ? (
           <section className="space-y-3 border-t border-slate-100 pt-4">
             <p className="text-xs text-slate-600">{acceptEffectText(current)}</p>
             <div className="flex flex-col gap-1">
@@ -191,6 +203,11 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
               </Button>
             </div>
           </section>
+        ) : current.status === 'PENDING' ? (
+          // locked nhưng chưa nhận được bản mới (vd. đơn đã rời hàng chờ đang lọc "Chờ xử lý")
+          <p data-testid="appeal-review-locked" className="border-t border-slate-100 pt-4 text-sm text-slate-600">
+            Không thể ra quyết định cho đơn này nữa. Đóng cửa sổ để xem danh sách đã cập nhật.
+          </p>
         ) : (
           <section data-testid="appeal-review-result" className="border-t border-slate-100 pt-4 text-sm space-y-1">
             <p className="font-semibold text-slate-800">

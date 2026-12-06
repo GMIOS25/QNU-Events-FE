@@ -50,7 +50,9 @@ const STATUS_LABEL: Record<AppealStatus, string> = {
 export const AppealReviewPage: React.FC<{ role: AppealReviewerRole }> = ({ role }) => {
   const [status, setStatus] = useState<AppealStatus | 'ALL'>('PENDING');
   const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState<AppealDto | null>(null);
+  // Lưu id + bản chụp lúc mở; khi hàng chờ tải lại thì dùng bản mới nhất của cùng đơn (tránh dữ liệu cũ)
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedSnapshot, setSelectedSnapshot] = useState<AppealDto | null>(null);
   const now = useNow(60000);
   const copy = COPY[role];
 
@@ -61,6 +63,15 @@ export const AppealReviewPage: React.FC<{ role: AppealReviewerRole }> = ({ role 
   });
   const appeals = data?.content ?? [];
   const totalPages = data?.totalPages ?? 0;
+  const selected = selectedId ? (appeals.find((a) => a.id === selectedId) ?? selectedSnapshot) : null;
+  const openAppeal = (appeal: AppealDto) => {
+    setSelectedId(appeal.id);
+    setSelectedSnapshot(appeal);
+  };
+  const closeAppeal = () => {
+    setSelectedId(null);
+    setSelectedSnapshot(null);
+  };
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -135,7 +146,7 @@ export const AppealReviewPage: React.FC<{ role: AppealReviewerRole }> = ({ role 
                 <Button
                   variant={appeal.status === 'PENDING' ? 'primary' : 'outline'}
                   size="sm"
-                  onClick={() => setSelected(appeal)}
+                  onClick={() => openAppeal(appeal)}
                   className="shrink-0"
                 >
                   {appeal.status === 'PENDING' ? 'Xem & quyết định' : 'Xem chi tiết'}
@@ -162,7 +173,7 @@ export const AppealReviewPage: React.FC<{ role: AppealReviewerRole }> = ({ role 
         </div>
       )}
 
-      {selected && <AppealDecisionPanel role={role} appeal={selected} onClose={() => setSelected(null)} />}
+      {selected && <AppealDecisionPanel key={selected.id} role={role} appeal={selected} onClose={closeAppeal} />}
     </div>
   );
 };

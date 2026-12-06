@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
 import * as appealsApi from '../api/appeals';
-import * as filesApi from '../api/files';
+import * as reviewApi from '../features/evidence/reviewApi';
 import { ApiErrorException } from '../api/client';
 import type { AppealDto } from '../features/appeal/types';
 import type { Page } from '../features/events/types';
@@ -13,8 +13,8 @@ vi.mock('../api/appeals', () => ({
   fetchReviewAppeals: vi.fn(),
   decideAppeal: vi.fn(),
 }));
-vi.mock('../api/files', () => ({
-  fetchEvidenceFile: vi.fn(),
+vi.mock('../features/evidence/reviewApi', () => ({
+  fetchEvidenceFileBlob: vi.fn(),
 }));
 
 beforeAll(() => {
@@ -163,7 +163,7 @@ describe('AppealReviewPage [QE-159]', () => {
   });
 
   it('O-06: round 2 shows the round-1 summary and the evidence image when the BE provides them', async () => {
-    vi.mocked(filesApi.fetchEvidenceFile).mockResolvedValue(new Blob(['img'], { type: 'image/png' }));
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['img'], { type: 'image/png' }));
     vi.mocked(appealsApi.fetchReviewAppeals).mockResolvedValue(
       pageOf([
         {
@@ -188,7 +188,7 @@ describe('AppealReviewPage [QE-159]', () => {
     expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Vòng 1 · Cố vấn học tập đã bác');
     expect(screen.getByTestId('appeal-parent-summary')).toHaveTextContent('Quyết định lúc 10:00:00 23/11/2026');
     expect(await screen.findByAltText('Ảnh minh chứng của Trần Sinh Viên 1')).toHaveAttribute('src', 'blob:evidence');
-    expect(filesApi.fetchEvidenceFile).toHaveBeenCalledWith('ev-9', expect.any(AbortSignal));
+    expect(reviewApi.fetchEvidenceFileBlob).toHaveBeenCalledWith('ev-9', expect.any(AbortSignal));
   });
 
   it('hides evidence and round-1 sections when the BE does not provide them', async () => {
@@ -199,7 +199,7 @@ describe('AppealReviewPage [QE-159]', () => {
 
     expect(screen.queryByTestId('appeal-parent-summary')).not.toBeInTheDocument();
     expect(screen.queryByText('Minh chứng')).not.toBeInTheDocument();
-    expect(filesApi.fetchEvidenceFile).not.toHaveBeenCalled();
+    expect(reviewApi.fetchEvidenceFileBlob).not.toHaveBeenCalled();
   });
 
   it('shows the decided result without decision buttons', async () => {
@@ -212,5 +212,73 @@ describe('AppealReviewPage [QE-159]', () => {
 
     expect(screen.getByTestId('appeal-review-result')).toHaveTextContent('Ghi chú: OK');
     expect(screen.queryByRole('button', { name: 'Bác đơn' })).not.toBeInTheDocument();
+  });
+
+  // ===================== Review FE #34: stale state sau 409/403/404 =====================
+
+  it('[review #34] locks the decision buttons after VERSION_CONFLICT while the appeal is still shown as pending', async () => {
+    vi.mocked(appealsApi.fetchReviewAppeals).mockResolvedValue(pageOf([pending]));
+    vi.mocked(appealsApi.decideAppeal).mockRejectedValue(
+      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: 'Đơn khiếu nại đã được xử lý.' })
+    );
+
+    renderPage('CVHT');
+    await openFirst();
+    fireEvent.click(screen.getByRole('button', { name: 'Chấp nhận' }));
+
+    expect(await screen.findByTestId('appeal-review-locked')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Chấp nhận' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bác đơn' })).not.toBeInTheDocument();
+  });
+
+  it('[review #34] shows the other reviewer\'s result once the refreshed queue returns the decided appeal', async () => {
+    const decidedByOther: AppealDto = {
+      ...pending,
+      status: 'REJECTED',
+      decidedRole: 'CVHT',
+      decidedAt: '2026-11-23T03:00:00Z',
+      decisionNote: 'Đã xử lý bởi CVHT khác',
+    };
+    vi.mocked(appealsApi.fetchReviewAppeals)
+      .mockResolvedValueOnce(pageOf([pending]))
+      .mockResolvedValue(pageOf([decidedByOther]));
+    vi.mocked(appealsApi.decideAppeal).mockRejectedValue(
+      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: 'Đơn khiếu nại đã được xử lý.' })
+    );
+
+    renderPage('CVHT');
+    await openFirst();
+    fireEvent.click(screen.getByRole('button', { name: 'Chấp nhận' }));
+
+    expect(await screen.findByTestId('appeal-review-result')).toHaveTextContent('Ghi chú: Đã xử lý bởi CVHT khác');
+    expect(screen.queryByRole('button', { name: 'Bác đơn' })).not.toBeInTheDocument();
+  });
+
+  it('[review #34] also locks on FORBIDDEN (lost scope)', async () => {
+    vi.mocked(appealsApi.fetchReviewAppeals).mockResolvedValue(pageOf([pending]));
+    vi.mocked(appealsApi.decideAppeal).mockRejectedValue(
+      new ApiErrorException(403, { code: 'FORBIDDEN', message: 'Không có quyền' })
+    );
+
+    renderPage('CVHT');
+    await openFirst();
+    fireEvent.click(screen.getByRole('button', { name: 'Chấp nhận' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('không còn quyền xử lý');
+    expect(screen.queryByRole('button', { name: 'Chấp nhận' })).not.toBeInTheDocument();
+  });
+
+  it('[review #34] falls back to the error block with reload when the image stream is broken', async () => {
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+    vi.mocked(appealsApi.fetchReviewAppeals).mockResolvedValue(pageOf([{ ...pending, evidenceId: 'ev-broken' }]));
+
+    renderPage('CVHT');
+    await openFirst();
+
+    const img = await screen.findByAltText('Ảnh minh chứng của Trần Sinh Viên 1');
+    fireEvent.error(img);
+
+    expect(await screen.findByText('Ảnh minh chứng bị lỗi, không hiển thị được.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tải lại ảnh' })).toBeInTheDocument();
   });
 });
