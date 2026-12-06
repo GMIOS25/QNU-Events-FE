@@ -241,3 +241,78 @@ export async function apiClient<T>(
 
   return response.text() as unknown as Promise<T>;
 }
+
+/**
+ * Performs an authenticated binary fetch (e.g., private evidence image streams with
+ * {@code Cache-Control: private, no-store}), reusing the same token injection,
+ * silent 401 refresh, and error parsing as {@link apiClient}.
+ */
+export async function apiClientBlob(
+  endpoint: string,
+  options: RequestInit & { _retriedAfterRefresh?: boolean } = {}
+): Promise<Blob> {
+  const { headers: customHeaders, _retriedAfterRefresh, ...restOptions } = options;
+
+  const headers: Record<string, string> = {
+    ...(customHeaders as Record<string, string>),
+  };
+
+  if (!headers['Authorization']) {
+    const token = tokenProvider ? tokenProvider() : null;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+
+  const url = resolveApiUrl(endpoint);
+  const response = await fetch(url, {
+    credentials: 'include',
+    cache: 'no-store',
+    ...restOptions,
+    headers,
+  });
+
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type');
+    const isJson = contentType && contentType.includes('application/json');
+    let errorData: ApiError = {
+      code: 'UNKNOWN_ERROR',
+      message: `Yêu cầu thất bại với mã trạng thái ${response.status}`,
+    };
+
+    if (isJson) {
+      try {
+        errorData = await response.json();
+      } catch {
+        // Fallback to default errorData
+      }
+    }
+
+    if (
+      response.status === 401 &&
+      !_retriedAfterRefresh &&
+      !isRefreshExcludedEndpoint(url) &&
+      getCookie('XSRF-TOKEN')
+    ) {
+      const refreshed = await refreshAuthSession();
+      if (refreshed?.accessToken) {
+        return apiClientBlob(endpoint, {
+          ...options,
+          _retriedAfterRefresh: true,
+          headers: {
+            ...(customHeaders as Record<string, string>),
+            Authorization: `Bearer ${refreshed.accessToken}`,
+          },
+        });
+      }
+    }
+
+    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url)) {
+      onUnauthorizedHandler(errorData?.code);
+    }
+
+    throw new ApiErrorException(response.status, errorData);
+  }
+
+  return response.blob();
+}
