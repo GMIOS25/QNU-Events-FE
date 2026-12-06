@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { router } from '../app/router';
 import { RequireRole } from '../features/auth/AuthContext';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
+import { AdminImporterPage } from '../features/importer/AdminImporterPage';
 
 interface RouteNode {
   path?: string;
@@ -23,6 +24,14 @@ describe('admin assignments route', () => {
     expect(route?.element?.type).toBe(RequireRole);
     expect(route?.element?.props.roles).toEqual(['SYSTEM_ADMIN']);
     expect(route?.element?.props.children?.type).toBe(ClassAssignmentsPage);
+  });
+
+  it('renders the admin importer page behind a SYSTEM_ADMIN role guard', () => {
+    const route = findLayoutChild('admin/imports');
+
+    expect(route?.element?.type).toBe(RequireRole);
+    expect(route?.element?.props.roles).toEqual(['SYSTEM_ADMIN']);
+    expect(route?.element?.props.children?.type).toBe(AdminImporterPage);
   });
 
   it('keeps the unauthorized page reachable inside the layout', () => {
