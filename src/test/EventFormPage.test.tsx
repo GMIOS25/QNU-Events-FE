@@ -22,6 +22,7 @@ vi.mock('../api/events', () => ({
   createEvent: vi.fn(),
   updateEvent: vi.fn(),
   fetchClasses: vi.fn(),
+  fetchActivityCategories: vi.fn(),
 }));
 
 const classes: OrgClass[] = [
@@ -87,6 +88,7 @@ describe('EventFormPage edit flow [QE-65]', () => {
     vi.resetAllMocks();
     vi.mocked(eventsApi.fetchEvent).mockResolvedValue(existingEvent);
     vi.mocked(eventsApi.fetchClasses).mockResolvedValue(classes);
+    vi.mocked(eventsApi.fetchActivityCategories).mockResolvedValue([]);
     vi.mocked(eventsApi.updateEvent).mockResolvedValue({ ...existingEvent, version: 4 });
   });
 
@@ -101,8 +103,10 @@ describe('EventFormPage edit flow [QE-65]', () => {
   });
 
   it('asks to reload the page when the event was changed by someone else (VERSION_CONFLICT)', async () => {
+    // Thông điệp mặc định của VERSION_CONFLICT phía backend (ErrorCode.VERSION_CONFLICT).
+    const serverMessage = 'Dữ liệu đã bị thay đổi bởi người khác, vui lòng tải lại.';
     vi.mocked(eventsApi.updateEvent).mockRejectedValue(
-      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: 'Phiên bản sự kiện không khớp.' })
+      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: serverMessage })
     );
     await openHydratedEditPage();
 
@@ -110,7 +114,7 @@ describe('EventFormPage edit flow [QE-65]', () => {
 
     const banner = await screen.findByRole('alert');
     expect(banner).toHaveTextContent('Dữ liệu sự kiện đã bị thay đổi bởi người khác. Vui lòng tải lại trang và thử lại.');
-    expect(banner).not.toHaveTextContent('Phiên bản sự kiện không khớp.');
+    expect(banner).not.toHaveTextContent(serverMessage);
   });
 
   it('shows the server error of the invalid field (details.fields)', async () => {
@@ -242,5 +246,52 @@ describe('EventFormPage edit flow [QE-65]', () => {
     expect(screen.getByPlaceholderText('VD: 13.758900')).toHaveValue(13.7589);
     expect(screen.getByPlaceholderText('VD: 109.218300')).toHaveValue(109.2183);
     expect(screen.getByPlaceholderText('50')).toHaveValue(120);
+  });
+
+  it('shows an error state instead of an empty form when the event cannot be loaded', async () => {
+    vi.mocked(eventsApi.fetchEvent).mockRejectedValue(
+      new ApiErrorException(404, { code: 'NOT_FOUND', message: 'Không tìm thấy sự kiện.' })
+    );
+    renderEditPage();
+
+    expect(await screen.findByText('Không tải được thông tin sự kiện để chỉnh sửa.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Lưu thay đổi/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    await waitFor(() => expect(eventsApi.fetchEvent).toHaveBeenCalledTimes(2));
+    expect(eventsApi.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('renders the form with its version once the retry loads the event', async () => {
+    let resolveRetry!: (event: EventDetail) => void;
+    vi.mocked(eventsApi.fetchEvent)
+      .mockRejectedValueOnce(new ApiErrorException(500, { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ.' }))
+      .mockReturnValueOnce(
+        new Promise<EventDetail>((resolve) => {
+          resolveRetry = resolve;
+        })
+      );
+    renderEditPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByText('Đang tải thông tin sự kiện...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Lưu thay đổi/i })).not.toBeInTheDocument();
+
+    resolveRetry(existingEvent);
+
+    // Phải sửa một trường trước khi lưu: useMutation chỉ làm mới mutationFn sau commit, bấm lưu ngay khi form vừa đổ dữ liệu sẽ dùng state cũ.
+    fireEvent.change(await screen.findByDisplayValue(existingEvent.title), {
+      target: { value: 'Hội thảo AI (cập nhật)' },
+    });
+    clickSave();
+
+    await waitFor(() =>
+      expect(eventsApi.updateEvent).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ title: 'Hội thảo AI (cập nhật)', version: existingEvent.version })
+      )
+    );
   });
 });
