@@ -297,15 +297,17 @@ export const StudentImportTab: React.FC = () => {
         <div
           role="note"
           data-testid="class-transfer-guidance-banner"
-          className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-3"
+          className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 flex items-start gap-3 min-w-0"
         >
           <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="space-y-1">
+          <div className="min-w-0 flex-1 space-y-1 break-words">
             <p className="font-semibold">
-              Phát hiện {blockedClassTransferCount} dòng bị chặn chuyển lớp (ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION)
+              Phát hiện {blockedClassTransferCount} dòng bị chặn chuyển lớp (
+              <span className="break-all">ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION</span>)
             </p>
             <p className="leading-relaxed">
-              Mặc định hệ thống không tự động đổi lớp sinh hoạt của sinh viên đã tồn tại (allowClassTransfer = false). Nếu bạn chủ động muốn chuyển lớp cho các sinh viên này, hãy tích chọn{' '}
+              Mặc định hệ thống không tự động đổi lớp sinh hoạt của sinh viên đã tồn tại (
+              <code className="font-mono break-all">allowClassTransfer = false</code>). Nếu bạn chủ động muốn chuyển lớp cho các sinh viên này, hãy tích chọn{' '}
               <span className="font-semibold">Cho phép chuyển lớp sinh viên đã tồn tại</span> ở trên và chạy lại{' '}
               <span className="font-semibold">Kiểm tra &amp; Xem trước (Dry Run)</span>.
             </p>
@@ -318,10 +320,10 @@ export const StudentImportTab: React.FC = () => {
         <div
           role="note"
           data-testid="post-commit-security-notice"
-          className="rounded-xl border border-[#0789B7]/25 bg-[#E5F4FC]/60 p-4 text-xs text-[#25435E] flex items-start gap-3"
+          className="rounded-xl border border-[#0789B7]/25 bg-[#E5F4FC]/60 p-4 text-xs text-[#25435E] flex items-start gap-3 min-w-0"
         >
           <ShieldCheck className="w-4 h-4 text-[#0789B7] shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="space-y-1.5">
+          <div className="min-w-0 flex-1 space-y-1.5 break-words">
             <p className="font-semibold">
               Thông báo cấp phát tài khoản &amp; bảo mật thông tin (R7 / No Silent Overwrite)
             </p>
@@ -329,14 +331,18 @@ export const StudentImportTab: React.FC = () => {
               <li>
                 <span className="font-medium">Phân tách Email QNU &amp; Email cá nhân:</span> Cột{' '}
                 <code className="font-mono">Email</code> trong tệp được lưu vào hồ sơ cá nhân (
-                <code className="font-mono">student_profile.personal_email</code>), tách biệt với email đăng nhập QNU tự sinh{' '}
-                <code className="font-mono">app_user.email = &lt;ten-khong-dau&gt;&lt;mssv&gt;@st.qnu.edu.vn</code> (hoặc{' '}
-                <code className="font-mono">QnuEmail</code> nếu được cung cấp).
+                <code className="font-mono break-all">student_profile.personal_email</code>), tách biệt với email đăng nhập QNU tự sinh{' '}
+                <code className="font-mono break-all">
+                  app_user.email = &lt;ten-khong-dau&gt;&lt;mssv&gt;@st.qnu.edu.vn
+                </code>{' '}
+                (hoặc <code className="font-mono">QnuEmail</code> nếu được cung cấp).
               </li>
               <li>
                 <span className="font-medium">No Silent Overwrite:</span> Tài khoản sinh viên đã tồn tại được giữ nguyên mật khẩu (
-                <code className="font-mono">password_hash</code>), trạng thái khóa (<code className="font-mono">LOCKED</code>), vai trò bổ sung (như{' '}
-                <code className="font-mono">CLASS_REPRESENTATIVE</code>) và liên kết <code className="font-mono">google_sub</code>.
+                <code className="font-mono break-all">password_hash</code>), trạng thái khóa (
+                <code className="font-mono">LOCKED</code>), vai trò bổ sung (như{' '}
+                <code className="font-mono break-all">CLASS_REPRESENTATIVE</code>) và liên kết{' '}
+                <code className="font-mono break-all">google_sub</code>.
               </li>
               <li>
                 <span className="font-medium">Bảo mật credential (R7):</span> Không dùng mật khẩu mặc định chung; không hiển thị hoặc ghi nhật ký mật khẩu thô, mã băm hay token kích hoạt.
@@ -390,23 +396,31 @@ export const StudentImportTab: React.FC = () => {
         {/* Concise QNU Data Rules Card */}
         <div
           data-testid="student-import-rules"
-          className="rounded-xl border border-[#DCE5EE] bg-[#F3F8FC] p-3.5 sm:p-4 text-xs text-[#25435E] flex items-start gap-3"
+          className="rounded-xl border border-[#DCE5EE] bg-[#F3F8FC] p-3.5 sm:p-4 text-xs text-[#25435E] flex items-start gap-3 min-w-0"
         >
           <Info className="w-4 h-4 text-[#0789B7] shrink-0 mt-0.5" aria-hidden="true" />
-          <div className="space-y-1 leading-relaxed min-w-0">
+          <div className="min-w-0 flex-1 space-y-1 leading-relaxed break-words">
             <p className="font-semibold">Quy chuẩn tệp dữ liệu QNU</p>
             <ul className="list-disc pl-4 space-y-0.5 text-slate-700">
               <li>
                 Hỗ trợ đồng thời <span className="font-medium">Profile A</span> (45 cột xuất trực tiếp từ hệ thống đào tạo QNU) và{' '}
-                <span className="font-medium">Profile B</span> (12 cột chuẩn + cột tùy chọn <code className="font-mono">QnuEmail</code>).
+                <span className="font-medium">Profile B</span> (12 cột chuẩn + cột tùy chọn{' '}
+                <code className="font-mono">QnuEmail</code>).
               </li>
               <li>
-                Bảo toàn chữ số <code className="font-mono">0</code> ở đầu cho <code className="font-mono">StudentID</code> (10 chữ số),{' '}
-                <code className="font-mono">IDCard</code>, <code className="font-mono">DepartmentCode</code>, <code className="font-mono">SpecializationCode</code>; từ chối giá trị chứa công thức (<code className="font-mono">=</code>, <code className="font-mono">+</code>, <code className="font-mono">-</code>, <code className="font-mono">@</code>, tab, CR).
+                Bảo toàn chữ số <code className="font-mono">0</code> ở đầu cho{' '}
+                <code className="font-mono">StudentID</code> (10 chữ số),{' '}
+                <code className="font-mono">IDCard</code>,{' '}
+                <code className="font-mono break-all">DepartmentCode</code>,{' '}
+                <code className="font-mono break-all">SpecializationCode</code>; từ chối giá trị chứa công thức (<code className="font-mono">=</code>, <code className="font-mono">+</code>, <code className="font-mono">-</code>, <code className="font-mono">@</code>, tab, CR).
               </li>
               <li>
-                Cột <code className="font-mono">Email</code> lưu vào <code className="font-mono">student_profile.personal_email</code>, tách biệt với email đăng nhập QNU tự sinh{' '}
-                <code className="font-mono">app_user.email = &lt;ten-khong-dau&gt;&lt;mssv&gt;@st.qnu.edu.vn</code> (ưu tiên <code className="font-mono">QnuEmail</code>).
+                Cột <code className="font-mono">Email</code> lưu vào{' '}
+                <code className="font-mono break-all">student_profile.personal_email</code>, tách biệt với email đăng nhập QNU tự sinh{' '}
+                <code className="font-mono break-all">
+                  app_user.email = &lt;ten-khong-dau&gt;&lt;mssv&gt;@st.qnu.edu.vn
+                </code>{' '}
+                (ưu tiên <code className="font-mono">QnuEmail</code>).
               </li>
               <li>
                 Khuyến nghị nhập danh mục <span className="font-medium">Khoa → Ngành → Khóa/CTĐT → Lớp</span> trước khi nhập sinh viên để đảm bảo khớp lớp sinh hoạt.
@@ -420,6 +434,7 @@ export const StudentImportTab: React.FC = () => {
             message={apiError.message}
             code={apiError.code ?? undefined}
             onDismiss={() => setApiError(null)}
+            className="[&>div]:min-w-0 break-words [&_p]:break-words"
           />
         )}
 
@@ -480,7 +495,7 @@ export const StudentImportTab: React.FC = () => {
                 data-testid="selected-file-card"
                 className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-800 truncate">{selectedFile.name}</p>
                   <p className="text-[11px] text-slate-500 tabular-nums">
                     {formatFileSize(selectedFile.size)}
@@ -524,7 +539,7 @@ export const StudentImportTab: React.FC = () => {
             </div>
 
             <div
-              className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+              className={`rounded-xl border p-3.5 space-y-2 transition-colors min-w-0 ${
                 allowClassTransfer
                   ? 'bg-amber-50 border-amber-300 text-amber-950'
                   : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -532,7 +547,7 @@ export const StudentImportTab: React.FC = () => {
             >
               <label
                 htmlFor={transferCheckboxId}
-                className="flex items-start gap-2.5 text-sm font-medium cursor-pointer"
+                className="flex items-start gap-2.5 text-sm font-medium cursor-pointer min-w-0"
               >
                 <input
                   id={transferCheckboxId}
@@ -542,14 +557,17 @@ export const StudentImportTab: React.FC = () => {
                   onChange={(e) => setAllowClassTransfer(e.target.checked)}
                   className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0789B7] focus:ring-[#0789B7] shrink-0"
                 />
-                <span>Cho phép chuyển lớp sinh viên đã tồn tại (allowClassTransfer)</span>
+                <span className="min-w-0 flex-1 break-words">
+                  Cho phép chuyển lớp sinh viên đã tồn tại (
+                  <span className="break-all">allowClassTransfer</span>)
+                </span>
               </label>
-              <div className="flex items-start gap-2 text-xs text-amber-900/90 pl-6">
+              <div className="flex items-start gap-2 text-xs text-amber-900/90 pl-6 min-w-0">
                 <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                <p>
+                <p className="min-w-0 flex-1 break-words">
                   Mặc định tắt (<code className="font-mono">false</code>): mọi dòng đổi lớp của sinh viên đã tồn tại sẽ bị chặn với mã{' '}
-                  <code className="font-mono">ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION</code>. Khi bật, hệ thống cho phép cập nhật lớp và ghi nhật ký kiểm toán{' '}
-                  <code className="font-mono">STUDENT_CLASS_TRANSFER</code>.
+                  <code className="font-mono break-all">ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION</code>. Khi bật, hệ thống cho phép cập nhật lớp và ghi nhật ký kiểm toán{' '}
+                  <code className="font-mono break-all">STUDENT_CLASS_TRANSFER</code>.
                 </p>
               </div>
             </div>
@@ -561,10 +579,10 @@ export const StudentImportTab: React.FC = () => {
           <div
             role="status"
             data-testid="stale-preview-notice"
-            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-start gap-2"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-start gap-2 min-w-0"
           >
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <p>
+            <p className="min-w-0 flex-1 break-words">
               Tệp hoặc tùy chọn nhập dữ liệu đã thay đổi sau lần xem trước gần nhất. Vui lòng chạy lại{' '}
               <span className="font-semibold">Kiểm tra &amp; Xem trước (Dry Run)</span> trước khi xác nhận lưu.
             </p>

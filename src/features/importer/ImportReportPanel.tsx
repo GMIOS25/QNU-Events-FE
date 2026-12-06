@@ -108,7 +108,7 @@ export const ImportReportPanel: React.FC<ImportReportPanelProps> = ({
   return (
     <section
       aria-label="Báo cáo kết quả nhập dữ liệu"
-      className="bg-white rounded-2xl border border-[#DCE5EE] shadow-2xs p-4 sm:p-5 space-y-5"
+      className="bg-white rounded-2xl border border-[#DCE5EE] shadow-2xs p-4 sm:p-5 space-y-5 min-w-0"
       data-testid="import-report-panel"
     >
       {/* Mode Banner: Dry Run / Partial Import / Committed */}
@@ -123,7 +123,7 @@ export const ImportReportPanel: React.FC<ImportReportPanelProps> = ({
               : 'bg-emerald-50 border-emerald-200 text-emerald-900'
         }`}
       >
-        <div className="flex items-start gap-3 min-w-0">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           {isDryRun ? (
             <Eye className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
           ) : hasErrors ? (
@@ -131,7 +131,7 @@ export const ImportReportPanel: React.FC<ImportReportPanelProps> = ({
           ) : (
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 break-words">
             <p className="text-sm font-semibold">
               {isDryRun
                 ? 'Chế độ Xem trước (Dry Run) — Chưa ghi dữ liệu vào hệ thống'
