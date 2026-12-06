@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import { createIdempotencyKey } from '../lib/idempotency';
 import type {
+  ActivityCategory,
   EventUpsert,
   EventSummary,
   EventDetail,
@@ -79,6 +80,10 @@ export async function cancelEvent(id: string, reason: string): Promise<EventDeta
 
 export async function fetchClasses(): Promise<OrgClass[]> {
   return apiClient<OrgClass[]>('/api/v1/classes');
+}
+
+export async function fetchActivityCategories(): Promise<ActivityCategory[]> {
+  return apiClient<ActivityCategory[]>('/api/v1/activity-categories');
 }
 
 export async function registerEvent(eventId: string, key?: string): Promise<RegistrationResponse> {
