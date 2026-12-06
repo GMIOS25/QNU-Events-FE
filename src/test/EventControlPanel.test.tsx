@@ -13,6 +13,7 @@ vi.mock('../api/events', () => ({
 
 // Trước hạn đăng ký và trước khung điểm danh của sự kiện mẫu.
 const NOW = new Date('2026-12-18T00:00:00.000Z').getTime();
+const WITHIN_ATTENDANCE = new Date('2026-12-20T08:00:00.000Z').getTime();
 const REASON_MESSAGE = 'Lý do hủy sự kiện phải từ 10 đến 500 ký tự.';
 
 const publishedEvent: EventDetail = {
@@ -86,22 +87,23 @@ describe('EventControlPanel [QE-32]', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the state of both gates and the action available for each', () => {
+  it('shows the state of both gates and offers no attendance action before the window', () => {
     renderPanel();
 
     expect(screen.getByRole('heading', { name: 'Bảng điều khiển sự kiện' })).toBeInTheDocument();
     expect(screen.getByText('Đang mở đăng ký')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Đóng đăng ký' })).toBeInTheDocument();
     expect(screen.getByText('Chưa đến giờ điểm danh')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Đóng điểm danh' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /điểm danh/ })).not.toBeInTheDocument();
   });
 
-  it('refreshes the gates when the attendance window opens while the panel stays open', async () => {
+  it('offers to close attendance only once the window has opened', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
       renderPanel();
 
       expect(screen.getByText('Chưa đến giờ điểm danh')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /điểm danh/ })).not.toBeInTheDocument();
 
       vi.mocked(Date.now).mockReturnValue(new Date('2026-12-20T07:00:00.000Z').getTime());
       await act(async () => {
@@ -109,9 +111,27 @@ describe('EventControlPanel [QE-32]', () => {
       });
 
       expect(screen.getByText('Đang điểm danh')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Đóng điểm danh' })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('closes attendance inside the window with the action the server accepts', async () => {
+    vi.mocked(Date.now).mockReturnValue(WITHIN_ATTENDANCE);
+    vi.mocked(eventsApi.updateEventState).mockResolvedValue({
+      ...publishedEvent,
+      attendanceManualState: 'CLOSED',
+      attendanceOpen: false,
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng điểm danh' }));
+
+    expect(await screen.findByText('Đã đóng điểm danh')).toBeInTheDocument();
+    expect(eventsApi.updateEventState).toHaveBeenCalledWith('evt-1', 'CLOSE_ATT');
+    expect(screen.getByRole('button', { name: 'Mở lại điểm danh' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('sends the state action and switches to the state the server returns without any error', async () => {
@@ -210,40 +230,46 @@ describe('EventControlPanel [QE-32]', () => {
     await waitFor(() => expect(refetchDetail).toHaveBeenCalledTimes(1));
   });
 
+  // Hạn đăng ký trùng giờ đóng điểm danh để tại thời điểm trong khung cả hai cổng đều còn thao tác được.
+  const bothGatesOpen = { ...publishedEvent, registrationDeadline: '2026-12-20T09:15:00.000Z' };
+
   it('keeps the controls locked while a request is in flight', async () => {
+    vi.mocked(Date.now).mockReturnValue(WITHIN_ATTENDANCE);
     let resolveAction!: (detail: EventDetail) => void;
     vi.mocked(eventsApi.updateEventState).mockReturnValue(
       new Promise<EventDetail>((resolve) => {
         resolveAction = resolve;
       })
     );
-    renderPanel();
+    renderPanel(bothGatesOpen);
 
     fireEvent.click(screen.getByRole('button', { name: 'Đóng đăng ký' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng điểm danh' })).toBeDisabled());
     expect(cancelButton()).toBeDisabled();
 
-    resolveAction(publishedEvent);
+    resolveAction(bothGatesOpen);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng điểm danh' })).toBeEnabled());
   });
 
   it('spins only on the button that sent the request', async () => {
+    vi.mocked(Date.now).mockReturnValue(WITHIN_ATTENDANCE);
     let resolveAction!: (detail: EventDetail) => void;
     vi.mocked(eventsApi.updateEventState).mockReturnValue(
       new Promise<EventDetail>((resolve) => {
         resolveAction = resolve;
       })
     );
-    renderPanel();
+    renderPanel(bothGatesOpen);
 
     fireEvent.click(screen.getByRole('button', { name: 'Đóng đăng ký' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng đăng ký' }).querySelector('.animate-spin')).not.toBeNull());
     expect(screen.getByRole('button', { name: 'Đóng điểm danh' }).querySelector('.animate-spin')).toBeNull();
+    expect(cancelButton().querySelector('.animate-spin')).toBeNull();
 
-    resolveAction(publishedEvent);
+    resolveAction(bothGatesOpen);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng điểm danh' })).toBeEnabled());
   });

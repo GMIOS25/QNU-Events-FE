@@ -296,5 +296,33 @@ test.describe('Owner Flow', () => {
     await fitsScreen(dialog.getByRole('button', { name: 'Hủy sự kiện' }));
     expect(await pageWidth()).toBeLessThanOrEqual(320);
   });
+
+  test('owner gets no attendance action outside the attendance window [QE-32]', async ({ page }) => {
+    const MINUTE = 60 * 1000;
+    const serveWithAttendanceWindow = (openInMinutes: number, closeInMinutes: number) =>
+      page.route(EVENT_PATH, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ...sampleEvent('PUBLISHED'),
+            attendanceOpen: false,
+            attendanceOpenAt: new Date(Date.now() + openInMinutes * MINUTE).toISOString(),
+            attendanceCloseAt: new Date(Date.now() + closeInMinutes * MINUTE).toISOString(),
+          }),
+        })
+      );
+    const panel = page.getByRole('region', { name: 'Bảng điều khiển sự kiện' });
+
+    serveWithAttendanceWindow(120, 130);
+    await page.goto('/events/evt-932');
+    await expect(panel.getByText('Chưa đến giờ điểm danh')).toBeVisible();
+    await expect(panel.getByRole('button', { name: /điểm danh/ })).toHaveCount(0);
+
+    serveWithAttendanceWindow(-130, -120);
+    await page.reload();
+    await expect(panel.getByText('Đã kết thúc điểm danh')).toBeVisible();
+    await expect(panel.getByRole('button', { name: /điểm danh/ })).toHaveCount(0);
+  });
 });
 

@@ -54,12 +54,13 @@ export function describeRegistrationGate(event: GateEvent, now: number): GateSta
   };
 }
 
+// Server chỉ nhận thao tác điểm danh trong khung đã công bố (A-EVT-04), nên ngoài khung không đưa nút nào.
 export function describeAttendanceGate(event: GateEvent, now: number): GateState {
-  const toggle: GateToggle = { action: 'CLOSE_ATT', label: 'Đóng điểm danh' };
+  const openAt = new Date(event.attendanceOpenAt).getTime();
+  const closeAt = new Date(event.attendanceCloseAt).getTime();
 
   if ((event.attendanceManualState ?? 'AUTO') === 'CLOSED') {
-    const insideWindow =
-      now >= new Date(event.attendanceOpenAt).getTime() && now <= new Date(event.attendanceCloseAt).getTime();
+    const insideWindow = now >= openAt && now <= closeAt;
     return {
       gate: 'CLOSED_MANUALLY',
       label: 'Đã đóng điểm danh',
@@ -67,13 +68,18 @@ export function describeAttendanceGate(event: GateEvent, now: number): GateState
       toggle: insideWindow ? { action: 'AUTO_ATT', label: 'Mở lại điểm danh' } : null,
     };
   }
-  if (now < new Date(event.attendanceOpenAt).getTime()) {
-    return { gate: 'SCHEDULED', label: 'Chưa đến giờ điểm danh', tone: 'pending', toggle };
+  if (now < openAt) {
+    return { gate: 'SCHEDULED', label: 'Chưa đến giờ điểm danh', tone: 'pending', toggle: null };
   }
-  if (now > new Date(event.attendanceCloseAt).getTime()) {
-    return { gate: 'ENDED', label: 'Đã kết thúc điểm danh', tone: 'closed', toggle };
+  if (now > closeAt) {
+    return { gate: 'ENDED', label: 'Đã kết thúc điểm danh', tone: 'closed', toggle: null };
   }
-  return { gate: 'OPEN', label: 'Đang điểm danh', tone: 'open', toggle };
+  return {
+    gate: 'OPEN',
+    label: 'Đang điểm danh',
+    tone: 'open',
+    toggle: { action: 'CLOSE_ATT', label: 'Đóng điểm danh' },
+  };
 }
 
 export const CANCEL_REASON_MIN_LENGTH = 10;

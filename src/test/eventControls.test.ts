@@ -79,12 +79,12 @@ describe('describeRegistrationGate [QE-32]', () => {
 });
 
 describe('describeAttendanceGate [QE-32]', () => {
-  it('says attendance has not started yet and still lets the owner close it', () => {
+  it('says attendance has not started yet and offers no attendance action', () => {
     expect(describeAttendanceGate(event, at(ATTENDANCE_OPEN) - 1)).toEqual({
       gate: 'SCHEDULED',
       label: 'Chưa đến giờ điểm danh',
       tone: 'pending',
-      toggle: { action: 'CLOSE_ATT', label: 'Đóng điểm danh' },
+      toggle: null,
     });
   });
 
@@ -103,11 +103,20 @@ describe('describeAttendanceGate [QE-32]', () => {
     expect(describeAttendanceGate(event, at(ATTENDANCE_CLOSE) + 1).gate).toBe('ENDED');
   });
 
-  it('says attendance has ended after the window', () => {
+  it('offers the close button exactly inside the window, both edges included', () => {
+    const close = { action: 'CLOSE_ATT', label: 'Đóng điểm danh' };
+
+    expect(describeAttendanceGate(event, at(ATTENDANCE_OPEN) - 1).toggle).toBeNull();
+    expect(describeAttendanceGate(event, at(ATTENDANCE_OPEN)).toggle).toEqual(close);
+    expect(describeAttendanceGate(event, at(ATTENDANCE_CLOSE)).toggle).toEqual(close);
+    expect(describeAttendanceGate(event, at(ATTENDANCE_CLOSE) + 1).toggle).toBeNull();
+  });
+
+  it('says attendance has ended after the window and offers no attendance action', () => {
     const ended = describeAttendanceGate(event, at(ATTENDANCE_CLOSE) + 1);
 
     expect(ended.label).toBe('Đã kết thúc điểm danh');
-    expect(ended.toggle).toEqual({ action: 'CLOSE_ATT', label: 'Đóng điểm danh' });
+    expect(ended.toggle).toBeNull();
   });
 
   it('offers to reopen manually closed attendance inside the window', () => {
