@@ -42,6 +42,7 @@
   - Trường GPS & Offline & Evidence: `gpsLat?`, `gpsLng?`, `allowedRadiusMeters?` (`10..500`, mặc định `50`), `allowOfflineSync?: boolean` (mặc định `true`), `evidenceDeadline?: string` (ISO-8601 `>= attendanceCloseAt`).
   - `pools?: EventPoolUpsert[]` (`scopeType: 'LOP'|'KHOA'|'KHOI'|'CLB'|'ALL'`, `scopeRef`, `capacity >= 1`, `priority`, `allowOverflow`, `isMandatory`, `reservedUntil?`; ràng buộc `!(isMandatory && allowOverflow)` và $\sum \text{capacity} \le \text{quotaTotal}$).
   - `EventSummary` / `EventDetail` bổ sung `attendanceManualState: "AUTO" | "OPEN" | "CLOSED"`, `registrationClosedEarly: boolean`, `attendanceOpen = status === "PUBLISHED" && attendanceManualState !== "CLOSED" && attendanceOpenAt <= now <= attendanceCloseAt`.
+  - Quy tắc chi tiết vòng đời (`QE-32`): hai endpoint chỉ nhận sự kiện `PUBLISHED` và do chủ sự kiện gọi (khác `PUBLISHED` trả `409 EVENT_NOT_PUBLISHED`); lặp lại thao tác đã đạt trạng thái hoặc hủy lần hai trả trạng thái hiện tại. `OPEN_REG` sau `registrationDeadline` trả `409 REGISTRATION_CLOSED`; `CLOSE_ATT` dùng được mọi lúc khi sự kiện `PUBLISHED`, và khi `attendanceManualState === "CLOSED"` mọi phương thức điểm danh trả `409 ATTENDANCE_NOT_OPEN`. Thông báo hủy gửi cho sinh viên đang `REGISTERED`/`WAITING_LIST`, nội dung gồm tên sự kiện và lý do; `reason` tính 10–500 ký tự sau khi `trim`. `EventDetail` bổ sung `cancelReason?: string | null`, `cancelledAt?: string | null`.
 
 ### Vòng đời Trạng thái, Hủy, Xóa & Theo dõi
 | Method | Endpoint | Quyền hạn | Request | Response thành công | Quy tắc & Lỗi |
