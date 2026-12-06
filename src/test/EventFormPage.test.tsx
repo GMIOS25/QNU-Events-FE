@@ -22,6 +22,7 @@ vi.mock('../api/events', () => ({
   createEvent: vi.fn(),
   updateEvent: vi.fn(),
   fetchClasses: vi.fn(),
+  fetchActivityCategories: vi.fn(),
 }));
 
 const classes: OrgClass[] = [
@@ -87,6 +88,7 @@ describe('EventFormPage edit flow [QE-65]', () => {
     vi.resetAllMocks();
     vi.mocked(eventsApi.fetchEvent).mockResolvedValue(existingEvent);
     vi.mocked(eventsApi.fetchClasses).mockResolvedValue(classes);
+    vi.mocked(eventsApi.fetchActivityCategories).mockResolvedValue([]);
     vi.mocked(eventsApi.updateEvent).mockResolvedValue({ ...existingEvent, version: 4 });
   });
 
@@ -101,8 +103,10 @@ describe('EventFormPage edit flow [QE-65]', () => {
   });
 
   it('asks to reload the page when the event was changed by someone else (VERSION_CONFLICT)', async () => {
+    // Thông điệp mặc định của VERSION_CONFLICT phía backend (ErrorCode.VERSION_CONFLICT).
+    const serverMessage = 'Dữ liệu đã bị thay đổi bởi người khác, vui lòng tải lại.';
     vi.mocked(eventsApi.updateEvent).mockRejectedValue(
-      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: 'Phiên bản sự kiện không khớp.' })
+      new ApiErrorException(409, { code: 'VERSION_CONFLICT', message: serverMessage })
     );
     await openHydratedEditPage();
 
@@ -110,7 +114,7 @@ describe('EventFormPage edit flow [QE-65]', () => {
 
     const banner = await screen.findByRole('alert');
     expect(banner).toHaveTextContent('Dữ liệu sự kiện đã bị thay đổi bởi người khác. Vui lòng tải lại trang và thử lại.');
-    expect(banner).not.toHaveTextContent('Phiên bản sự kiện không khớp.');
+    expect(banner).not.toHaveTextContent(serverMessage);
   });
 
   it('shows the server error of the invalid field (details.fields)', async () => {

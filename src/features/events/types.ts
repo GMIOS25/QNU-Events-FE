@@ -11,12 +11,42 @@ export const COMMON_ACTIVITY_TYPES = [
 
 export type CommonActivityType = (typeof COMMON_ACTIVITY_TYPES)[number];
 
+export interface ActivityCategory {
+  code: string;
+  name: string;
+  defaultPoints: number;
+}
+
 export type AttendanceMethod = 'DYNAMIC_QR' | 'GPS' | 'EVIDENCE';
 
 export interface EventAudienceClass {
   id: string;
   code: string;
   name: string;
+}
+
+export type PoolScopeType = 'LOP' | 'KHOA' | 'KHOI' | 'CLB' | 'ALL';
+
+export interface EventPoolUpsert {
+  scopeType: PoolScopeType;
+  scopeRef?: string;
+  capacity: number;
+  priority: number;
+  allowOverflow: boolean;
+  isMandatory: boolean;
+  reservedUntil?: string;
+}
+
+export interface EventPool {
+  id: string;
+  scopeType: PoolScopeType;
+  scopeRef: string;
+  capacity: number;
+  used: number;
+  priority: number;
+  allowOverflow: boolean;
+  isMandatory: boolean;
+  reservedUntil?: string | null;
 }
 
 export interface EventUpsert {
@@ -37,6 +67,13 @@ export interface EventUpsert {
   gpsLat?: number | null;
   gpsLng?: number | null;
   allowedRadiusMeters?: number | null;
+  bannerUrl?: string;
+  organizerUnit?: string;
+  participationConditions?: string;
+  participationFee?: string;
+  allowOfflineSync?: boolean;
+  evidenceDeadline?: string;
+  pools?: EventPoolUpsert[];
 }
 
 export interface EventSummary {
@@ -68,6 +105,12 @@ export interface EventDetail extends EventSummary {
   gpsLng?: number | null;
   allowedRadiusMeters?: number | null;
   evidenceDeadline?: string | null;
+  bannerUrl?: string | null;
+  organizerUnit?: string | null;
+  participationConditions?: string | null;
+  participationFee?: string | null;
+  allowOfflineSync?: boolean;
+  pools?: EventPool[];
   ownerId: string;
   audienceClassIds: string[];
   audienceClasses?: EventAudienceClass[];
