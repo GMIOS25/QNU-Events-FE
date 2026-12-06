@@ -38,11 +38,14 @@ function renderWithProviders(ui: React.ReactElement) {
     defaultOptions: { queries: { retry: false } },
   });
 
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>{ui}</AuthProvider>
-    </QueryClientProvider>
-  );
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>{ui}</AuthProvider>
+      </QueryClientProvider>
+    ),
+  };
 }
 
 describe('RegistrationSlot component', () => {
@@ -385,5 +388,282 @@ describe('RegistrationSlot component', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Hủy đăng ký' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Đăng ký giữ chỗ/i })).not.toBeInTheDocument();
+  });
+
+  it.each(['ACCEPTED', 'PENDING'] as const)(
+    'hides cancel button when attendanceStatus is %s for REGISTERED student',
+    async (attendanceStatus) => {
+      const eventFuture: EventDetail = {
+        ...mockEvent,
+        startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      };
+
+      vi.spyOn(eventsApi, 'fetchMyRegistration').mockResolvedValue({
+        id: 'reg-att-block',
+        status: 'REGISTERED',
+        registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+      });
+      vi.spyOn(eventsApi, 'fetchMyAttendance').mockResolvedValue({
+        status: attendanceStatus,
+        acceptedAt: attendanceStatus === 'ACCEPTED' ? new Date().toISOString() : null,
+        attemptCount: 1,
+        maxAttempts: 3,
+        remainingAttempts: 2,
+        canRetry: false,
+      });
+
+      renderWithProviders(<RegistrationSlot eventId="evt-1" event={eventFuture} />);
+
+      expect(await screen.findByText('Bạn đã giữ chỗ thành công!')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Hủy đăng ký' })).not.toBeInTheDocument();
+      });
+    }
+  );
+
+  it('allows REGISTERED student with REJECTED attendance to cancel and invalidates my-attendance', async () => {
+    const eventFuture: EventDetail = {
+      ...mockEvent,
+      startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    };
+
+    vi.spyOn(eventsApi, 'fetchMyRegistration')
+      .mockResolvedValueOnce({
+        id: 'reg-rej-1',
+        status: 'REGISTERED',
+        registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+      })
+      .mockResolvedValue({
+        id: 'reg-rej-1',
+        status: 'CANCELLED',
+        registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+      });
+    vi.spyOn(eventsApi, 'fetchMyAttendance').mockResolvedValue({
+      status: 'REJECTED',
+      acceptedAt: null,
+      attemptCount: 1,
+      maxAttempts: 3,
+      remainingAttempts: 2,
+      canRetry: true,
+    });
+    const cancelSpy = vi
+      .spyOn(eventsApi, 'cancelRegistration')
+      .mockResolvedValueOnce({ id: 'reg-rej-1', status: 'CANCELLED' });
+
+    const { queryClient } = renderWithProviders(
+      <RegistrationSlot eventId="evt-1" event={eventFuture} />
+    );
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const cancelBtn = await screen.findByRole('button', { name: 'Hủy đăng ký' });
+    expect(cancelBtn).toBeEnabled();
+
+    fireEvent.click(cancelBtn);
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith('evt-1'));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /Đã hủy đăng ký thành công\. Suất của bạn đã được hoàn lại\./i
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-registration', 'evt-1'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-attendance', 'evt-1'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['event', 'evt-1'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['events'] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['history'] });
+  });
+
+  it.each([
+    { status: 409, code: 'ALREADY_CHECKED_IN' },
+    { status: 409, code: 'VERSION_CONFLICT' },
+    { status: 404, code: 'NOT_FOUND' },
+  ])(
+    'triggers cache invalidation/refetch on $status $code cancel error',
+    async ({ status, code }) => {
+      const eventFuture: EventDetail = {
+        ...mockEvent,
+        startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      };
+
+      vi.spyOn(eventsApi, 'fetchMyRegistration').mockResolvedValue({
+        id: 'reg-err-1',
+        status: 'REGISTERED',
+        registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+      });
+      vi.spyOn(eventsApi, 'cancelRegistration').mockRejectedValueOnce(
+        new ApiErrorException(status, { code, message: 'Raw server error' })
+      );
+
+      const { queryClient } = renderWithProviders(
+        <RegistrationSlot eventId="evt-1" event={eventFuture} />
+      );
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Hủy đăng ký' }));
+      await screen.findByRole('dialog');
+      fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-registration', 'evt-1'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['my-attendance', 'evt-1'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['event', 'evt-1'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['events'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['history'] });
+    }
+  );
+
+  it('hides cancel button and cutoff notice once event has started (EVENT_STARTED)', async () => {
+    const eventStarted: EventDetail = {
+      ...mockEvent,
+      startAt: new Date(Date.now() - 60_000).toISOString(),
+    };
+
+    vi.spyOn(eventsApi, 'fetchMyRegistration').mockResolvedValue({
+      id: 'reg-started-1',
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 48 * 3600_000).toISOString(),
+    });
+
+    renderWithProviders(<RegistrationSlot eventId="evt-1" event={eventStarted} />);
+
+    expect(await screen.findByText('Bạn đã giữ chỗ thành công!')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Hủy đăng ký' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('generates a fresh Idempotency-Key across cancel -> re-register -> cancel cycles', async () => {
+    vi.restoreAllMocks();
+    const eventFuture: EventDetail = {
+      ...mockEvent,
+      startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+      registrationOpen: true,
+      remainingQuota: 10,
+    };
+    let currentRegStatus: 'REGISTERED' | 'CANCELLED' = 'REGISTERED';
+    const capturedKeys: { method: string; key: string | null }[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const headers = new Headers(init?.headers);
+
+      if (url.endsWith('/api/v1/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            id: 'std-1',
+            loginId: 'sv001',
+            fullName: 'Nguyễn Văn A',
+            roles: ['STUDENT'],
+            classId: 'cls-1',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/api/v1/events/evt-1/attendance/me')) {
+        return new Response(
+          JSON.stringify({
+            status: 'NOT_CHECKED_IN',
+            acceptedAt: null,
+            attemptCount: 0,
+            maxAttempts: 3,
+            remainingAttempts: 3,
+            canRetry: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/api/v1/events/evt-1/registrations/me') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            id: 'reg-cycle-1',
+            status: currentRegStatus,
+            registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/api/v1/events/evt-1/registrations/me') && method === 'DELETE') {
+        capturedKeys.push({ method, key: headers.get('Idempotency-Key') });
+        currentRegStatus = 'CANCELLED';
+        return new Response(
+          JSON.stringify({ id: 'reg-cycle-1', status: 'CANCELLED' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.endsWith('/api/v1/events/evt-1/registrations') && method === 'POST') {
+        capturedKeys.push({ method, key: headers.get('Idempotency-Key') });
+        currentRegStatus = 'REGISTERED';
+        return new Response(
+          JSON.stringify({ id: 'reg-cycle-2', status: 'REGISTERED', alreadyRegistered: false }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    renderWithProviders(<RegistrationSlot eventId="evt-1" event={eventFuture} />);
+
+    // 1. Cancel initial REGISTERED registration
+    fireEvent.click(await screen.findByRole('button', { name: 'Hủy đăng ký' }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+    expect(await screen.findByRole('button', { name: /Đăng ký giữ chỗ/i })).toBeEnabled();
+
+    // 2. Re-register after CANCELLED
+    fireEvent.click(screen.getByRole('button', { name: /Đăng ký giữ chỗ/i }));
+    const cancelBtn2 = await screen.findByRole('button', { name: 'Hủy đăng ký' });
+    expect(cancelBtn2).toBeEnabled();
+
+    // 3. Cancel again
+    fireEvent.click(cancelBtn2);
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hủy' }));
+    await waitFor(() => expect(capturedKeys).toHaveLength(3));
+
+    expect(capturedKeys.map((c) => c.method)).toEqual(['DELETE', 'POST', 'DELETE']);
+    for (const entry of capturedKeys) {
+      expect(entry.key).toBeTruthy();
+    }
+    expect(new Set(capturedKeys.map((c) => c.key)).size).toBe(3);
+  });
+
+  it('wires aria-labelledby/aria-describedby and restores trigger focus when ConfirmDialog closes', async () => {
+    const eventFuture: EventDetail = {
+      ...mockEvent,
+      startAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    };
+    vi.spyOn(eventsApi, 'fetchMyRegistration').mockResolvedValue({
+      id: 'reg-a11y',
+      status: 'REGISTERED',
+      registeredAt: new Date(Date.now() - 3600_000).toISOString(),
+    });
+
+    renderWithProviders(<RegistrationSlot eventId="evt-1" event={eventFuture} />);
+
+    const cancelTrigger = await screen.findByRole('button', { name: 'Hủy đăng ký' });
+    cancelTrigger.focus();
+    expect(document.activeElement).toBe(cancelTrigger);
+
+    fireEvent.click(cancelTrigger);
+    const dialog = await screen.findByRole('dialog');
+    const labelledBy = dialog.getAttribute('aria-labelledby');
+    const describedBy = dialog.getAttribute('aria-describedby');
+    expect(labelledBy).toBeTruthy();
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(labelledBy!)).toHaveTextContent('Xác nhận hủy đăng ký');
+    expect(document.getElementById(describedBy!)).toHaveTextContent(/Suất tham gia sẽ được hoàn lại/i);
+
+    const keepBtn = screen.getByRole('button', { name: 'Giữ suất' });
+    expect(document.activeElement).toBe(keepBtn);
+
+    fireEvent.click(keepBtn);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(cancelTrigger);
   });
 });
