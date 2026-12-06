@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { HistoryPage } from '../features/history';
 import * as eventsApi from '../api/events';
 import * as appealsApi from '../api/appeals';
+import * as reviewApi from '../features/evidence/reviewApi';
 import type { HistoryItem, Page } from '../features/events/types';
 
 vi.mock('../api/appeals', () => ({
@@ -13,7 +14,12 @@ vi.mock('../api/appeals', () => ({
   escalateAppeal: vi.fn(),
 }));
 
+vi.mock('../features/evidence/reviewApi', () => ({
+  fetchEvidenceFileBlob: vi.fn(),
+}));
+
 vi.mock('../api/events', () => ({
+  fetchMyAttendance: vi.fn(),
   fetchHistory: vi.fn(),
   fetchAllHistory: vi.fn(),
 }));
@@ -460,5 +466,58 @@ describe('HistoryPage component', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // ===================== QE-162: SV xem minh chứng của chính mình =====================
+
+  it('[QE-162] shows "Xem minh chứng" only for rows with an evidence status', async () => {
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        { ...baseItem, eventId: 'with-ev', title: 'Có minh chứng', evidenceStatus: 'PENDING', attendanceStatus: 'PENDING' },
+        { ...baseItem, eventId: 'no-ev', title: 'Không minh chứng' },
+      ])
+    );
+
+    renderHistoryPage();
+    expect(await screen.findByText('Có minh chứng')).toBeInTheDocument();
+
+    expect(screen.getAllByRole('button', { name: 'Xem minh chứng' })).toHaveLength(1);
+  });
+
+  it('[QE-162] loads the evidenceId on demand and shows the image through the secure viewer', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:mine');
+    globalThis.URL.revokeObjectURL = vi.fn();
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'evt-rej',
+          title: 'Sự kiện bị từ chối',
+          attendanceStatus: 'REJECTED',
+          evidenceStatus: 'REJECTED',
+          evidenceRejectionReason: 'Ảnh mờ',
+        },
+      ])
+    );
+    vi.mocked(eventsApi.fetchMyAttendance).mockResolvedValue({
+      status: 'REJECTED',
+      attemptCount: 0,
+      maxAttempts: 3,
+      remainingAttempts: 3,
+      canRetry: true,
+      evidenceId: 'ev-mine',
+      submittedAt: '2026-11-20T09:00:00Z',
+      rejectionReason: 'Ảnh mờ',
+    });
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
+
+    renderHistoryPage();
+    expect(eventsApi.fetchMyAttendance).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem minh chứng' }));
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Minh chứng của tôi');
+    expect(await screen.findByAltText('Ảnh minh chứng của tôi')).toHaveAttribute('src', 'blob:mine');
+    expect(eventsApi.fetchMyAttendance).toHaveBeenCalledWith('evt-rej');
+    expect(reviewApi.fetchEvidenceFileBlob).toHaveBeenCalledWith('ev-mine', expect.any(AbortSignal));
   });
 });
