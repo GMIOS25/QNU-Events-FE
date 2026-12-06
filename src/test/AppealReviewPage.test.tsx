@@ -278,7 +278,7 @@ describe('AppealReviewPage [QE-159]', () => {
     const img = await screen.findByAltText('Ảnh minh chứng của Trần Sinh Viên 1');
     fireEvent.error(img);
 
-    expect(await screen.findByText('Ảnh minh chứng bị lỗi, không hiển thị được.')).toBeInTheDocument();
+    expect(await screen.findByText(/tệp ảnh có thể bị hỏng/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tải lại ảnh' })).toBeInTheDocument();
   });
 });
