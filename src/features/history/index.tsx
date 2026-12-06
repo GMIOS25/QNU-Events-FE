@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchHistory, fetchAllHistory } from '../../api/events';
 import type { HistoryFilterParams, HistoryItem } from '../events/types';
@@ -80,6 +80,8 @@ export const HistoryPage: React.FC = () => {
   const [page, setPage] = useState<number>(0);
   const [appealItem, setAppealItem] = useState<HistoryItem | null>(null);
   const [evidenceItem, setEvidenceItem] = useState<HistoryItem | null>(null);
+  // Ổn định tham chiếu để listener Escape trong MyEvidenceDialog không bị gắn lại mỗi lần render
+  const closeEvidenceDialog = useCallback(() => setEvidenceItem(null), []);
   // Chỉ dùng để ẩn nút khiếu nại với sự kiện chưa bắt đầu; điều kiện thật do server kiểm tra.
   const [nowMs] = useState(() => Date.now());
 
@@ -439,7 +441,7 @@ export const HistoryPage: React.FC = () => {
                     )}
 
                     {/* QE-162: SV xem ảnh minh chứng của chính mình qua API proxy bảo mật */}
-                    {item.evidenceStatus && (
+                    {item.evidenceId && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -539,11 +541,13 @@ export const HistoryPage: React.FC = () => {
       )}
 
       {appealItem && <AppealModal item={appealItem} onClose={() => setAppealItem(null)} />}
-      {evidenceItem && (
+      {evidenceItem?.evidenceId && (
         <MyEvidenceDialog
-          eventId={evidenceItem.eventId}
+          evidenceId={evidenceItem.evidenceId}
           eventTitle={evidenceItem.title}
-          onClose={() => setEvidenceItem(null)}
+          evidenceStatus={evidenceItem.evidenceStatus}
+          rejectionReason={evidenceItem.evidenceRejectionReason}
+          onClose={closeEvidenceDialog}
         />
       )}
     </div>

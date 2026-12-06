@@ -469,11 +469,12 @@ describe('HistoryPage component', () => {
   });
 
   // ===================== QE-162: SV xem minh chứng của chính mình =====================
+  // evidenceId lấy thẳng từ HistoryItem (BE PR #88), không gọi /attendance/me (review FE #37)
 
-  it('[QE-162] shows "Xem minh chứng" only for rows with an evidence status', async () => {
+  it('[QE-162] shows "Xem minh chứng" only for rows that carry an evidenceId', async () => {
     vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
       pageOf([
-        { ...baseItem, eventId: 'with-ev', title: 'Có minh chứng', evidenceStatus: 'PENDING', attendanceStatus: 'PENDING' },
+        { ...baseItem, eventId: 'with-ev', title: 'Có minh chứng', evidenceStatus: 'PENDING', evidenceId: 'ev-1', attendanceStatus: 'PENDING' },
         { ...baseItem, eventId: 'no-ev', title: 'Không minh chứng' },
       ])
     );
@@ -484,8 +485,35 @@ describe('HistoryPage component', () => {
     expect(screen.getAllByRole('button', { name: 'Xem minh chứng' })).toHaveLength(1);
   });
 
-  it('[QE-162] loads the evidenceId on demand and shows the image through the secure viewer', async () => {
+  it('[QE-162] opens an ACCEPTED evidence directly from HistoryItem.evidenceId without calling /attendance/me', async () => {
     globalThis.URL.createObjectURL = vi.fn(() => 'blob:mine');
+    globalThis.URL.revokeObjectURL = vi.fn();
+    vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
+      pageOf([
+        {
+          ...baseItem,
+          eventId: 'evt-acc',
+          title: 'Minh chứng đã duyệt',
+          attendanceStatus: 'ACCEPTED',
+          evidenceStatus: 'ACCEPTED',
+          evidenceId: 'ev-accepted',
+        },
+      ])
+    );
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
+
+    renderHistoryPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem minh chứng' }));
+
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Minh chứng của tôi');
+    expect(screen.getByTestId('my-evidence-status')).toHaveTextContent('Đã được duyệt');
+    expect(await screen.findByAltText('Ảnh minh chứng của tôi')).toHaveAttribute('src', 'blob:mine');
+    expect(reviewApi.fetchEvidenceFileBlob).toHaveBeenCalledWith('ev-accepted', expect.any(AbortSignal));
+    expect(eventsApi.fetchMyAttendance).not.toHaveBeenCalled();
+  });
+
+  it('[QE-162] shows the rejection reason and closes with Escape', async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:rejected');
     globalThis.URL.revokeObjectURL = vi.fn();
     vi.mocked(eventsApi.fetchHistory).mockResolvedValue(
       pageOf([
@@ -493,31 +521,23 @@ describe('HistoryPage component', () => {
           ...baseItem,
           eventId: 'evt-rej',
           title: 'Sự kiện bị từ chối',
+          registrationStatus: 'CANCELLED',
           attendanceStatus: 'REJECTED',
           evidenceStatus: 'REJECTED',
+          evidenceId: 'ev-rej',
           evidenceRejectionReason: 'Ảnh mờ',
         },
       ])
     );
-    vi.mocked(eventsApi.fetchMyAttendance).mockResolvedValue({
-      status: 'REJECTED',
-      attemptCount: 0,
-      maxAttempts: 3,
-      remainingAttempts: 3,
-      canRetry: true,
-      evidenceId: 'ev-mine',
-      submittedAt: '2026-11-20T09:00:00Z',
-      rejectionReason: 'Ảnh mờ',
-    });
-    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
 
     renderHistoryPage();
-    expect(eventsApi.fetchMyAttendance).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Xem minh chứng' }));
 
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Minh chứng của tôi');
-    expect(await screen.findByAltText('Ảnh minh chứng của tôi')).toHaveAttribute('src', 'blob:mine');
-    expect(eventsApi.fetchMyAttendance).toHaveBeenCalledWith('evt-rej');
-    expect(reviewApi.fetchEvidenceFileBlob).toHaveBeenCalledWith('ev-mine', expect.any(AbortSignal));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Lý do từ chối: Ảnh mờ');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

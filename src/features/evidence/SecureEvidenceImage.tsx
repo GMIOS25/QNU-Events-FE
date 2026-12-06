@@ -8,7 +8,9 @@ import { fetchEvidenceFileBlob } from './reviewApi';
 export const ALLOWED_EVIDENCE_MIME_TYPES = ['image/jpeg', 'image/png'];
 
 export function isDisplayableEvidenceBlob(blob: Blob): boolean {
-  return ALLOWED_EVIDENCE_MIME_TYPES.includes(blob.type.toLowerCase());
+  // Bỏ tham số (vd. "image/png; charset=binary") trước khi so khớp
+  const mime = blob.type.split(';')[0].trim().toLowerCase();
+  return ALLOWED_EVIDENCE_MIME_TYPES.includes(mime);
 }
 
 export function evidenceErrorMessage(err: unknown): string {

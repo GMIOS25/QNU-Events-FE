@@ -155,10 +155,12 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     !acceptedAt && !isPendingEvidence && myAttendance?.status === 'REJECTED';
   const rejectedReason = isRejectedEvidence ? myAttendance?.rejectionReason ?? null : null;
   // QE-162: ảnh SV đã nộp, chỉ tải qua API proxy khi SV chủ động bấm xem
-  const ownEvidenceId =
-    (isPendingEvidence || isRejectedEvidence)
-      ? (myAttendance?.evidenceId ?? (hasActiveOptimisticPending ? localPendingEvidence?.evidenceId : null) ?? null)
-      : null;
+  const ownEvidenceId = resolveOwnEvidenceId({
+    showsEvidence: isPendingEvidence || isRejectedEvidence,
+    hasActiveOptimisticPending,
+    localEvidenceId: localPendingEvidence?.evidenceId,
+    serverEvidenceId: myAttendance?.evidenceId,
+  });
 
   const maxAttempts = localMaxAttempts ?? myAttendance?.maxAttempts ?? 3;
   const attemptCount = Math.max(localAttemptCount ?? 0, myAttendance?.attemptCount ?? 0);
@@ -912,3 +914,19 @@ export const OwnEvidenceToggle: React.FC<{ evidenceId: string }> = ({ evidenceId
     </div>
   );
 };
+
+/**
+ * QE-162 (review FE #37): ảnh minh chứng SV đã nộp để xem. Khi vừa nộp lại (optimistic pending còn hiệu lực)
+ * phải ưu tiên bản mới của client — dữ liệu server lúc đó có thể vẫn là bản cũ bị từ chối — khớp thứ tự
+ * ưu tiên của pendingSubmittedAt.
+ */
+export function resolveOwnEvidenceId(input: {
+  showsEvidence: boolean;
+  hasActiveOptimisticPending: boolean;
+  localEvidenceId?: string | null;
+  serverEvidenceId?: string | null;
+}): string | null {
+  if (!input.showsEvidence) return null;
+  if (input.hasActiveOptimisticPending && input.localEvidenceId) return input.localEvidenceId;
+  return input.serverEvidenceId ?? null;
+}

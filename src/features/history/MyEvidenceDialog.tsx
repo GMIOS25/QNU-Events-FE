@@ -1,25 +1,41 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { fetchMyAttendance } from '../../api/events';
-import { formatDateTime } from '../../lib/time';
 import { SecureEvidenceImage } from '../evidence/SecureEvidenceImage';
+import type { HistoryItem } from '../events/types';
+
+const EVIDENCE_STATUS_TEXT: Record<NonNullable<HistoryItem['evidenceStatus']>, string> = {
+  PENDING: 'Đang chờ Ban cán sự duyệt',
+  ACCEPTED: 'Đã được duyệt',
+  REJECTED: 'Bị từ chối',
+};
 
 interface MyEvidenceDialogProps {
-  eventId: string;
+  evidenceId: string;
   eventTitle: string;
+  evidenceStatus?: HistoryItem['evidenceStatus'];
+  rejectionReason?: string;
   onClose: () => void;
 }
 
 /**
  * Sinh viên xem minh chứng của chính mình từ trang Lịch sử (UC021 bước 5, QE-162).
- * HistoryItem không có evidenceId nên chỉ khi mở mới gọi GET /events/{id}/attendance/me để lấy.
+ * Dữ liệu lấy thẳng từ HistoryItem (evidenceId — BE PR #88), không gọi /attendance/me nên chạy đúng cả
+ * minh chứng ACCEPTED và sự kiện CANCELLED; file đã dọn thì trình xem báo 404.
  */
-export const MyEvidenceDialog: React.FC<MyEvidenceDialogProps> = ({ eventId, eventTitle, onClose }) => {
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['my-attendance', eventId],
-    queryFn: () => fetchMyAttendance(eventId),
-  });
+export const MyEvidenceDialog: React.FC<MyEvidenceDialogProps> = ({
+  evidenceId,
+  eventTitle,
+  evidenceStatus,
+  rejectionReason,
+  onClose,
+}) => {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   return (
     <div
@@ -35,38 +51,24 @@ export const MyEvidenceDialog: React.FC<MyEvidenceDialogProps> = ({ eventId, eve
               Minh chứng của tôi
             </h3>
             <p className="text-sm text-slate-500">{eventTitle}</p>
+            {evidenceStatus && (
+              <p data-testid="my-evidence-status" className="text-xs text-slate-600 mt-0.5">
+                Trạng thái: {EVIDENCE_STATUS_TEXT[evidenceStatus]}
+              </p>
+            )}
           </div>
           <button type="button" onClick={onClose} aria-label="Đóng" className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {isLoading && <p className="text-sm text-slate-500">Đang tải thông tin minh chứng...</p>}
-        {isError && (
-          <p className="text-sm text-red-700">
-            Không tải được thông tin minh chứng.{' '}
-            <button type="button" className="underline cursor-pointer" onClick={() => refetch()}>
-              Thử lại
-            </button>
+        <SecureEvidenceImage evidenceId={evidenceId} alt="Ảnh minh chứng của tôi" />
+
+        {evidenceStatus === 'REJECTED' && rejectionReason && (
+          <p className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
+            Lý do từ chối: {rejectionReason}
           </p>
         )}
-
-        {data &&
-          (data.evidenceId ? (
-            <>
-              {data.submittedAt && (
-                <p className="text-xs text-slate-500">Nộp lúc {formatDateTime(data.submittedAt)}</p>
-              )}
-              <SecureEvidenceImage evidenceId={data.evidenceId} alt="Ảnh minh chứng của tôi" />
-              {data.rejectionReason && (
-                <p className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
-                  Lý do từ chối: {data.rejectionReason}
-                </p>
-              )}
-            </>
-          ) : (
-            <p className="text-sm text-slate-600">Không có ảnh minh chứng nào còn lưu cho sự kiện này.</p>
-          ))}
       </div>
     </div>
   );

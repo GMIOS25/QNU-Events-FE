@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { SecureEvidenceImage, isDisplayableEvidenceBlob } from '../features/evidence/SecureEvidenceImage';
-import { OwnEvidenceToggle } from '../features/attendance';
+import { OwnEvidenceToggle, resolveOwnEvidenceId } from '../features/attendance';
 import * as reviewApi from '../features/evidence/reviewApi';
 import { ApiErrorException } from '../api/client';
 
@@ -87,6 +87,32 @@ describe('SecureEvidenceImage [QE-162]', () => {
     expect(isDisplayableEvidenceBlob(new Blob([], { type: 'image/svg+xml' }))).toBe(false);
     expect(isDisplayableEvidenceBlob(new Blob([], { type: '' }))).toBe(false);
   });
+
+  it('[review #37] normalizes MIME parameters before checking', () => {
+    const withParams = { type: 'image/png; charset=binary' } as Blob;
+    expect(isDisplayableEvidenceBlob(withParams)).toBe(true);
+    expect(isDisplayableEvidenceBlob({ type: ' Image/JPEG ;q=1' } as Blob)).toBe(true);
+    expect(isDisplayableEvidenceBlob({ type: 'text/html; charset=utf-8' } as Blob)).toBe(false);
+  });
+
+  it('[review #37] aborts the previous request and revokes the old URL when evidenceId changes quickly', async () => {
+    const signals: AbortSignal[] = [];
+    vi.mocked(reviewApi.fetchEvidenceFileBlob).mockImplementation(async (_id, signal) => {
+      signals.push(signal as AbortSignal);
+      return png();
+    });
+    createObjectURL.mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
+
+    const { rerender } = render(<SecureEvidenceImage evidenceId="ev-a" alt="Ảnh" />);
+    expect(await screen.findByAltText('Ảnh')).toHaveAttribute('src', 'blob:first');
+
+    rerender(<SecureEvidenceImage evidenceId="ev-b" alt="Ảnh" />);
+
+    expect(signals[0].aborted).toBe(true);
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:first');
+    await waitFor(() => expect(screen.getByAltText('Ảnh')).toHaveAttribute('src', 'blob:second'));
+    expect(reviewApi.fetchEvidenceFileBlob).toHaveBeenLastCalledWith('ev-b', expect.any(AbortSignal));
+  });
 });
 
 describe('OwnEvidenceToggle [QE-162]', () => {
@@ -102,5 +128,26 @@ describe('OwnEvidenceToggle [QE-162]', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Ẩn ảnh đã nộp' }));
     await waitFor(() => expect(screen.queryByAltText('Ảnh minh chứng của tôi')).not.toBeInTheDocument());
+  });
+});
+
+describe('resolveOwnEvidenceId [review #37]', () => {
+  it('prefers the freshly resubmitted local evidence over stale server data', () => {
+    expect(
+      resolveOwnEvidenceId({
+        showsEvidence: true,
+        hasActiveOptimisticPending: true,
+        localEvidenceId: 'ev-new',
+        serverEvidenceId: 'ev-old',
+      })
+    ).toBe('ev-new');
+  });
+
+  it('uses server data once the optimistic state is over, and nothing when no evidence is shown', () => {
+    expect(
+      resolveOwnEvidenceId({ showsEvidence: true, hasActiveOptimisticPending: false, localEvidenceId: 'ev-new', serverEvidenceId: 'ev-srv' })
+    ).toBe('ev-srv');
+    expect(resolveOwnEvidenceId({ showsEvidence: true, hasActiveOptimisticPending: true, serverEvidenceId: 'ev-srv' })).toBe('ev-srv');
+    expect(resolveOwnEvidenceId({ showsEvidence: false, hasActiveOptimisticPending: true, localEvidenceId: 'ev-new' })).toBeNull();
   });
 });
