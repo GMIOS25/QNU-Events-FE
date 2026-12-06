@@ -243,4 +243,51 @@ describe('EventFormPage edit flow [QE-65]', () => {
     expect(screen.getByPlaceholderText('VD: 109.218300')).toHaveValue(109.2183);
     expect(screen.getByPlaceholderText('50')).toHaveValue(120);
   });
+
+  it('shows an error state instead of an empty form when the event cannot be loaded', async () => {
+    vi.mocked(eventsApi.fetchEvent).mockRejectedValue(
+      new ApiErrorException(404, { code: 'NOT_FOUND', message: 'Không tìm thấy sự kiện.' })
+    );
+    renderEditPage();
+
+    expect(await screen.findByText('Không tải được thông tin sự kiện để chỉnh sửa.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Lưu thay đổi/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    await waitFor(() => expect(eventsApi.fetchEvent).toHaveBeenCalledTimes(2));
+    expect(eventsApi.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('renders the form with its version once the retry loads the event', async () => {
+    let resolveRetry!: (event: EventDetail) => void;
+    vi.mocked(eventsApi.fetchEvent)
+      .mockRejectedValueOnce(new ApiErrorException(500, { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ.' }))
+      .mockReturnValueOnce(
+        new Promise<EventDetail>((resolve) => {
+          resolveRetry = resolve;
+        })
+      );
+    renderEditPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByText('Đang tải thông tin sự kiện...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Lưu thay đổi/i })).not.toBeInTheDocument();
+
+    resolveRetry(existingEvent);
+
+    // Phải sửa một trường trước khi lưu: useMutation chỉ làm mới mutationFn sau commit, bấm lưu ngay khi form vừa đổ dữ liệu sẽ dùng state cũ.
+    fireEvent.change(await screen.findByDisplayValue(existingEvent.title), {
+      target: { value: 'Hội thảo AI (cập nhật)' },
+    });
+    clickSave();
+
+    await waitFor(() =>
+      expect(eventsApi.updateEvent).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ title: 'Hội thảo AI (cập nhật)', version: existingEvent.version })
+      )
+    );
+  });
 });

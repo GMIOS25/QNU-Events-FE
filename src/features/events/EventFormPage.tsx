@@ -5,7 +5,7 @@ import { fetchEvent, createEvent, updateEvent, fetchClasses } from '../../api/ev
 import { Button } from '../../components/Button';
 import { Field } from '../../components/Field';
 import { ErrorBanner } from '../../components/ErrorBanner';
-import { ArrowLeft, Save, Calendar, Users, Award, MapPin, LocateFixed, QrCode } from 'lucide-react';
+import { ArrowLeft, Save, Calendar, Users, Award, MapPin, LocateFixed, QrCode, RotateCcw } from 'lucide-react';
 import { toLocalDateTimeInput } from '../../lib/time';
 import { type AttendanceMethod, type EventUpsert, COMMON_ACTIVITY_TYPES } from './types';
 import {
@@ -50,7 +50,11 @@ export const EventFormPage: React.FC = () => {
   });
 
   // Load existing event if editing
-  const { data: existingEvent, isLoading: isLoadingEvent } = useQuery({
+  const {
+    data: existingEvent,
+    isLoading: isLoadingEvent,
+    refetch: refetchEvent,
+  } = useQuery({
     queryKey: ['event', id],
     queryFn: () => fetchEvent(id!),
     enabled: isEdit,
@@ -180,7 +184,10 @@ export const EventFormPage: React.FC = () => {
       };
 
       if (isEdit && id) {
-        return updateEvent(id, { ...payload, version: version ?? 0 });
+        if (version === undefined) {
+          throw new Error('Chưa tải được thông tin sự kiện. Vui lòng tải lại trang rồi thử lại.');
+        }
+        return updateEvent(id, { ...payload, version });
       } else {
         return createEvent(payload);
       }
@@ -220,6 +227,31 @@ export const EventFormPage: React.FC = () => {
     return (
       <div className="max-w-4xl mx-auto p-12 text-center text-slate-500 text-sm">
         Đang tải thông tin sự kiện...
+      </div>
+    );
+  }
+
+  if (isEdit && !existingEvent) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-6">
+          <Link to="/events">
+            <Button variant="ghost" size="sm" icon={<ArrowLeft className="w-4 h-4" />}>
+              Quay lại danh sách
+            </Button>
+          </Link>
+        </div>
+        <ErrorBanner message="Không tải được thông tin sự kiện để chỉnh sửa." />
+        <div className="mt-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetchEvent()}
+            icon={<RotateCcw className="w-3.5 h-3.5" />}
+          >
+            Thử lại
+          </Button>
+        </div>
       </div>
     );
   }
