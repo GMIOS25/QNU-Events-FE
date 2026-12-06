@@ -18,6 +18,7 @@ import {
   GraduationCap,
   ClipboardList,
   MessageSquareWarning,
+  Upload,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -60,6 +61,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isHistoryActive = pathname === '/history';
   const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
   const isAssignmentsActive = pathname === '/admin/assignments';
+  const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
   const isOwnerAppealsActive = pathname === '/owner/appeals';
 
@@ -185,6 +187,14 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               >
                 <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Phân công BCS / CVHT</span>
+              </Link>
+              <Link
+                to="/admin/imports"
+                onClick={onNavigate}
+                className={navLinkClass(isImportsActive)}
+              >
+                <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Nhập dữ liệu</span>
               </Link>
             </div>
           </div>

@@ -30,6 +30,7 @@ function renderLayout() {
         <Route path="/" element={<Layout />}>
           <Route path="events" element={<div>Trang sự kiện</div>} />
           <Route path="admin/assignments" element={<div>Trang phân công</div>} />
+          <Route path="admin/imports" element={<div>Trang nhập dữ liệu</div>} />
         </Route>
       </Routes>
     </MemoryRouter>
@@ -51,13 +52,16 @@ describe('Layout navigation', () => {
 
     const link = screen.getByRole('link', { name: 'Phân công BCS / CVHT' });
     expect(link).toHaveAttribute('href', '/admin/assignments');
+    const importLink = screen.getByRole('link', { name: 'Nhập dữ liệu' });
+    expect(importLink).toHaveAttribute('href', '/admin/imports');
     expect(screen.getByText('Không gian quản trị hệ thống')).toBeInTheDocument();
   });
 
-  it('hides the assignment link from students', () => {
+  it('hides the assignment and import links from students', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Phân công BCS/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Nhập dữ liệu' })).not.toBeInTheDocument();
     expect(screen.getByText('Không gian sinh viên')).toBeInTheDocument();
   });
 
@@ -66,6 +70,7 @@ describe('Layout navigation', () => {
     renderLayout();
 
     expect(screen.queryByRole('link', { name: /Phân công BCS/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Nhập dữ liệu' })).not.toBeInTheDocument();
     expect(screen.getByText('Không gian tổ chức sự kiện')).toBeInTheDocument();
   });
 
@@ -75,6 +80,7 @@ describe('Layout navigation', () => {
 
     expect(screen.getByText('Không gian cố vấn học tập')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Phân công BCS / CVHT' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Nhập dữ liệu' })).toBeInTheDocument();
     expect(document.querySelector('.lucide-graduation-cap')).toBeInTheDocument();
     expect(document.querySelector('.lucide-shield-check')).not.toBeInTheDocument();
   });
