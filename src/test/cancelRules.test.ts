@@ -218,6 +218,7 @@ describe('cancelRules', () => {
         code: 'VALIDATION_FAILED',
         message: 'Header Idempotency-Key không hợp lệ',
         isCutoffError: false,
+        shouldRefetch: false,
       });
 
       const validationFallback = mapCancelError({ apiError: { code: 'VALIDATION_FAILED' } });
@@ -225,6 +226,7 @@ describe('cancelRules', () => {
         code: 'VALIDATION_FAILED',
         message: 'Yêu cầu hủy đăng ký không hợp lệ.',
         isCutoffError: false,
+        shouldRefetch: false,
       });
 
       const unknownWithApiMsg = mapCancelError({ apiError: { code: 'SOMETHING_NEW', message: 'Chi tiết lỗi' } });
@@ -232,6 +234,7 @@ describe('cancelRules', () => {
         code: 'SOMETHING_NEW',
         message: 'Chi tiết lỗi',
         isCutoffError: false,
+        shouldRefetch: false,
       });
 
       const unknownEmpty = mapCancelError(new Error('Network down'));
@@ -239,6 +242,7 @@ describe('cancelRules', () => {
         code: undefined,
         message: 'Không thể hủy đăng ký. Vui lòng thử lại.',
         isCutoffError: false,
+        shouldRefetch: false,
       });
     });
   });

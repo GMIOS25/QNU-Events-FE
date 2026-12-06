@@ -1,8 +1,11 @@
+import { ApiErrorException } from '../../api/client';
+
 export const CANCELLATION_CUTOFF_HOURS = 12;
 export const CANCELLATION_CUTOFF_MS = CANCELLATION_CUTOFF_HOURS * 60 * 60 * 1000;
 
 export type CancelBlockReason =
   | 'CUTOFF_PASSED'
+  | 'EVENT_STARTED'
   | 'ALREADY_CHECKED_IN'
   | 'ATTENDANCE_PENDING'
   | 'NOT_PUBLISHED'
@@ -50,6 +53,8 @@ export function evaluateCancelEligibility(params: {
   } = params;
 
   const cutoffAt = getCancellationCutoffAt(startAt);
+  const parsedStartMs = startAt ? new Date(startAt).getTime() : NaN;
+  const startMs = Number.isNaN(parsedStartMs) ? null : parsedStartMs;
 
   if (eventStatus && eventStatus !== 'PUBLISHED') {
     return {
@@ -96,6 +101,18 @@ export function evaluateCancelEligibility(params: {
       };
     }
 
+    // Hide cancel action consistently once the event has already started.
+    if (startMs !== null && nowMs >= startMs) {
+      return {
+        showCancelAction: false,
+        canCancel: false,
+        isWaitlistExempt: false,
+        isCutoffPassed: false,
+        cutoffAt,
+        reason: 'EVENT_STARTED',
+      };
+    }
+
     // Inclusive at exact T - 12h boundary to match server check (!now.isBefore(startAt.minus(12h))).
     const cutoffPassed =
       Boolean(serverCutoffBlocked) || (cutoffAt !== null && nowMs >= cutoffAt.getTime());
@@ -130,15 +147,21 @@ export function evaluateCancelEligibility(params: {
   };
 }
 
-/**
- * Maps cancel registration API errors into Vietnamese user-facing messages.
- */
-export function mapCancelError(err: unknown): {
+export interface MappedCancelError {
   message: string;
   code?: string;
   isCutoffError: boolean;
-} {
-  const apiError = (err as { apiError?: { code?: string; message?: string } })?.apiError;
+  shouldRefetch: boolean;
+}
+
+/**
+ * Maps cancel registration API errors into Vietnamese user-facing messages.
+ */
+export function mapCancelError(err: unknown): MappedCancelError {
+  const apiError =
+    err instanceof ApiErrorException
+      ? err.apiError
+      : (err as { apiError?: { code?: string; message?: string } })?.apiError;
   const code = apiError?.code;
   const apiMessage = apiError?.message;
 
@@ -148,12 +171,14 @@ export function mapCancelError(err: unknown): {
         message: 'Đã quá mốc 12 giờ trước khi sự kiện bắt đầu nên bạn không thể hủy đăng ký.',
         code,
         isCutoffError: true,
+        shouldRefetch: true,
       };
     case 'ALREADY_CHECKED_IN':
       return {
         message: 'Bạn đã điểm danh thành công cho sự kiện này nên không thể hủy đăng ký.',
         code,
         isCutoffError: false,
+        shouldRefetch: true,
       };
     case 'VERSION_CONFLICT':
       return {
@@ -161,30 +186,35 @@ export function mapCancelError(err: unknown): {
           'Không thể hủy đăng ký ở trạng thái hiện tại (đang chờ duyệt minh chứng hoặc đã ghi nhận vắng mặt).',
         code,
         isCutoffError: false,
+        shouldRefetch: true,
       };
     case 'NOT_FOUND':
       return {
         message: 'Không tìm thấy đăng ký hoặc sự kiện không còn khả dụng.',
         code,
         isCutoffError: false,
+        shouldRefetch: true,
       };
     case 'FORBIDDEN':
       return {
         message: 'Tài khoản của bạn không có quyền hủy đăng ký sự kiện này.',
         code,
         isCutoffError: false,
+        shouldRefetch: false,
       };
     case 'VALIDATION_FAILED':
       return {
         message: apiMessage || 'Yêu cầu hủy đăng ký không hợp lệ.',
         code,
         isCutoffError: false,
+        shouldRefetch: false,
       };
     default:
       return {
         message: apiMessage || 'Không thể hủy đăng ký. Vui lòng thử lại.',
         code,
         isCutoffError: false,
+        shouldRefetch: false,
       };
   }
 }
