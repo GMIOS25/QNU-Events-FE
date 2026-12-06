@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { cancelRegistration, fetchMyRegistration, registerEvent } from '../../api/events';
+import {
+  cancelRegistration,
+  fetchMyAttendance,
+  fetchMyRegistration,
+  registerEvent,
+} from '../../api/events';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -52,6 +57,29 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
     retry: false,
   });
 
+  const { data: myAttendance } = useQuery({
+    queryKey: ['my-attendance', eventId],
+    queryFn: () => fetchMyAttendance(eventId),
+    enabled:
+      isStudent &&
+      registration?.status === 'REGISTERED' &&
+      typeof fetchMyAttendance === 'function',
+    retry: false,
+  });
+
+  const invalidateRegistrationQueries = () => {
+    const keys = [
+      ['my-registration', eventId],
+      ['my-attendance', eventId],
+      ['event', eventId],
+      ['events'],
+      ['history'],
+    ];
+    for (const queryKey of keys) {
+      queryClient.invalidateQueries({ queryKey });
+    }
+  };
+
   const registerMutation = useMutation({
     mutationFn: () => registerEvent(eventId),
     onSuccess: (data) => {
@@ -63,10 +91,7 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
           ? 'Bạn đã được thêm vào danh sách chờ.'
           : 'Bạn đã đăng ký giữ chỗ thành công!'
       );
-      queryClient.invalidateQueries({ queryKey: ['my-registration', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['events'] });
-      queryClient.invalidateQueries({ queryKey: ['history'] });
+      invalidateRegistrationQueries();
       onRegistered?.();
     },
     onError: (err: unknown) => {
@@ -93,22 +118,19 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
   });
 
   const cancelMutation = useMutation({
-    mutationFn: () => cancelRegistration(eventId),
-    onSuccess: () => {
-      const wasWaitingList = registration?.status === 'WAITING_LIST';
+    mutationFn: (_vars: { registrationStatus: 'REGISTERED' | 'WAITING_LIST' }) =>
+      cancelRegistration(eventId),
+    onSuccess: (_data, variables) => {
       setConfirmOpen(false);
       setErrorMessage(null);
       setErrorCode(undefined);
       setServerCutoffBlocked(false);
       setSuccessMessage(
-        wasWaitingList
+        variables.registrationStatus === 'WAITING_LIST'
           ? 'Đã rời danh sách chờ thành công.'
           : 'Đã hủy đăng ký thành công. Suất của bạn đã được hoàn lại.'
       );
-      queryClient.invalidateQueries({ queryKey: ['my-registration', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['event', eventId] });
-      queryClient.invalidateQueries({ queryKey: ['events'] });
-      queryClient.invalidateQueries({ queryKey: ['history'] });
+      invalidateRegistrationQueries();
       onCancelled?.();
     },
     onError: (err: unknown) => {
@@ -119,8 +141,9 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
       setErrorCode(mapped.code);
       if (mapped.isCutoffError) {
         setServerCutoffBlocked(true);
-        queryClient.invalidateQueries({ queryKey: ['my-registration', eventId] });
-        queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+      }
+      if (mapped.shouldRefetch) {
+        invalidateRegistrationQueries();
       }
     },
   });
@@ -136,6 +159,7 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
     status: regStatus,
     startAt: event?.startAt,
     eventStatus: event?.status,
+    attendanceStatus: myAttendance?.status,
     nowMs,
     serverCutoffBlocked,
   });
@@ -389,7 +413,12 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
         registrationStatus={isWaitingList ? 'WAITING_LIST' : 'REGISTERED'}
         cutoffAt={eligibility.cutoffAt}
         loading={cancelMutation.isPending}
-        onConfirm={() => cancelMutation.mutate()}
+        onConfirm={() => {
+          if (cancelMutation.isPending) return;
+          cancelMutation.mutate({
+            registrationStatus: isWaitingList ? 'WAITING_LIST' : 'REGISTERED',
+          });
+        }}
         onCancel={() => {
           if (!cancelMutation.isPending) {
             setConfirmOpen(false);
