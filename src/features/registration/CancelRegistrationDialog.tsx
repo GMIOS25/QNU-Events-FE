@@ -40,8 +40,9 @@ export const CancelRegistrationDialog: React.FC<CancelRegistrationDialogProps> =
         )}
       </p>
       <p className="text-xs text-slate-500">
-        Khi rời danh sách chờ, bạn sẽ mất vị trí FIFO hiện tại. Nếu sự kiện vẫn còn mở đăng ký, bạn
-        vẫn có thể đăng ký lại sau.
+        Đăng ký ở danh sách chờ được miễn mốc khóa hủy 12 giờ. Tuy nhiên, khi rời danh sách chờ,
+        bạn sẽ mất vị trí FIFO hiện tại (nếu đăng ký lại sau sẽ xếp lại từ cuối hàng chờ khi sự
+        kiện còn mở và chưa quá hạn đăng ký).
       </p>
     </div>
   ) : (
@@ -58,8 +59,8 @@ export const CancelRegistrationDialog: React.FC<CancelRegistrationDialogProps> =
       </p>
       <p className="text-xs text-slate-500">
         Suất tham gia sẽ được hoàn lại và tự động đôn theo thứ tự FIFO cho sinh viên hợp lệ đầu tiên
-        trong danh sách chờ (nếu có). Bạn vẫn có thể đăng ký lại sau khi hủy nếu sự kiện còn mở
-        đăng ký.
+        trong danh sách chờ (nếu có). Bạn vẫn có thể đăng ký lại sau khi hủy nếu sự kiện còn mở và
+        chưa quá hạn đăng ký.
       </p>
       {hasValidCutoff && cutoffAt && (
         <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
