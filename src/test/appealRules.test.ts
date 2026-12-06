@@ -5,7 +5,7 @@ import {
   appealErrorMessage,
 } from '../features/appeal/appealRules';
 import { ApiErrorException } from '../api/client';
-import { getCountdown } from '../lib/time';
+import { getCountdown, formatElapsed } from '../lib/time';
 import type { HistoryItem } from '../features/events/types';
 
 const base: HistoryItem = {
@@ -91,5 +91,15 @@ describe('getCountdown [QE-156]', () => {
     expect(getCountdown('2026-12-05T00:00:00Z', now)).toMatchObject({ expired: true, label: 'Đã hết hạn' });
     expect(getCountdown('2026-12-04T00:00:00Z', now).expired).toBe(true);
     expect(getCountdown(undefined, now).expired).toBe(true);
+  });
+});
+
+describe('formatElapsed [QE-159]', () => {
+  const now = new Date('2026-12-05T12:00:00Z').getTime();
+  it('formats days/hours, hours/minutes and minutes', () => {
+    expect(formatElapsed('2026-12-03T09:00:00Z', now)).toBe('2 ngày 3 giờ');
+    expect(formatElapsed('2026-12-05T06:50:00Z', now)).toBe('5 giờ 10 phút');
+    expect(formatElapsed('2026-12-05T11:52:00Z', now)).toBe('8 phút');
+    expect(formatElapsed(undefined, now)).toBe('—');
   });
 });

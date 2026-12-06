@@ -78,4 +78,26 @@ describe('Layout navigation', () => {
     expect(document.querySelector('.lucide-graduation-cap')).toBeInTheDocument();
     expect(document.querySelector('.lucide-shield-check')).not.toBeInTheDocument();
   });
+
+  it('[QE-159] gives a dual CVHT + EVENT_OWNER account separate mobile links to both appeal queues', () => {
+    setUserRoles(['CVHT', 'EVENT_OWNER']);
+    renderLayout();
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+    const hrefs = Array.from(mobileNav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/advisor/appeals');
+    expect(hrefs).toContain('/owner/appeals');
+    expect(mobileNav).toHaveTextContent('KN vòng 1');
+    expect(mobileNav).toHaveTextContent('Phúc khảo');
+  });
+
+  it('[QE-159] shows a single appeals link for a CVHT-only account', () => {
+    setUserRoles(['CVHT']);
+    renderLayout();
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+    const hrefs = Array.from(mobileNav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/advisor/appeals');
+    expect(hrefs).not.toContain('/owner/appeals');
+  });
 });

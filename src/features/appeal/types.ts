@@ -31,7 +31,34 @@ export interface AppealDto {
   // Server tính (R9), phục vụ timeline đếm ngược phía FE
   canEscalate: boolean;
   escalateDeadlineAt?: string; // min(decidedAt + 3 ngày, t0At + 30 ngày), 23:59:59 GMT+7
+  // Chỉ trả cho người xử lý (GET /advisor/appeals, GET /owner/appeals); không có email cá nhân.
+  student?: { studentCode: string; fullName: string };
+
+  // ---- QE-158/QE-159 (BE PR #78): chỉ trả cho người xử lý; vắng mặt thì FE ẩn phần tương ứng ----
+  // Minh chứng mới nhất còn bản online của SV cho sự kiện (theo attendanceId của đơn nếu có),
+  // dùng để mở GET /api/v1/review/evidences/{evidenceId}/file (REQ-REV-015).
+  evidenceId?: string;
+  // Tóm tắt Vòng 1, chỉ có ở đơn Vòng 2. Vòng 2 chỉ tồn tại khi CVHT đã bác Vòng 1.
+  parentReason?: string; // Lý do SV nộp ở Vòng 1
+  parentDecisionNote?: string; // Ghi chú CVHT khi từ chối Vòng 1
+  parentDecidedAt?: string; // Thời điểm CVHT ra quyết định Vòng 1
 }
+
+export type AppealDecision = 'ACCEPTED' | 'REJECTED';
+
+export interface DecideAppealRequest {
+  decision: AppealDecision;
+  note?: string; // Bắt buộc khi REJECTED (1..2000 ký tự), tùy chọn khi ACCEPTED (A-REV-13..17)
+}
+
+export interface ReviewQueueQuery {
+  status?: AppealStatus;
+  eventId?: string;
+  page?: number;
+  size?: number;
+}
+
+export const DECISION_NOTE_MAX = 2000;
 
 export interface CreateAppealRequest {
   category: AppealCategory;
