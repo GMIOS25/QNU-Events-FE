@@ -180,6 +180,19 @@ export const HistoryPage: React.FC = () => {
     refetchSummary();
   };
 
+  const invalidateRegistrationQueries = (eventId: string) => {
+    const keys = [
+      ['history'],
+      ['events'],
+      ['event', eventId],
+      ['my-registration', eventId],
+      ['my-attendance', eventId],
+    ];
+    for (const queryKey of keys) {
+      queryClient.invalidateQueries({ queryKey });
+    }
+  };
+
   const cancelMutation = useMutation({
     mutationFn: ({ eventId }: { eventId: string; registrationStatus: 'REGISTERED' | 'WAITING_LIST' }) =>
       cancelRegistration(eventId),
@@ -192,10 +205,7 @@ export const HistoryPage: React.FC = () => {
           ? 'Đã rời danh sách chờ thành công.'
           : 'Đã hủy đăng ký thành công.'
       );
-      queryClient.invalidateQueries({ queryKey: ['history'] });
-      queryClient.invalidateQueries({ queryKey: ['events'] });
-      queryClient.invalidateQueries({ queryKey: ['event', variables.eventId] });
-      queryClient.invalidateQueries({ queryKey: ['my-registration', variables.eventId] });
+      invalidateRegistrationQueries(variables.eventId);
     },
     onError: (err, variables) => {
       setCancelTarget(null);
@@ -205,7 +215,9 @@ export const HistoryPage: React.FC = () => {
       setCancelErrorCode(mapped.code);
       if (mapped.isCutoffError) {
         setServerBlockedEventIds((prev) => ({ ...prev, [variables.eventId]: true }));
-        queryClient.invalidateQueries({ queryKey: ['history'] });
+      }
+      if (mapped.shouldRefetch) {
+        invalidateRegistrationQueries(variables.eventId);
       }
     },
   });
@@ -422,22 +434,13 @@ export const HistoryPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
           <div className="divide-y divide-slate-100">
             {historyItems.map((item) => {
-              const isCancelableStatus =
-                (item.registrationStatus === 'REGISTERED' || item.registrationStatus === 'WAITING_LIST') &&
-                item.attendanceStatus === 'NOT_CHECKED_IN';
-              const startMs = new Date(item.startAt).getTime();
-              const hasNotStarted = !Number.isNaN(startMs) && startMs > nowMs;
-              const showCancelRowAction =
-                isCancelableStatus && (hasNotStarted || item.registrationStatus === 'WAITING_LIST');
-              const eligibility = showCancelRowAction
-                ? evaluateCancelEligibility({
-                    status: item.registrationStatus,
-                    startAt: item.startAt,
-                    attendanceStatus: item.attendanceStatus,
-                    nowMs,
-                    serverCutoffBlocked: Boolean(serverBlockedEventIds[item.eventId]),
-                  })
-                : null;
+              const eligibility = evaluateCancelEligibility({
+                status: item.registrationStatus,
+                startAt: item.startAt,
+                attendanceStatus: item.attendanceStatus,
+                nowMs,
+                serverCutoffBlocked: Boolean(serverBlockedEventIds[item.eventId]),
+              });
 
               return (
               <div key={item.eventId} className="p-5 sm:p-6 hover:bg-slate-50/60 transition-colors">
@@ -534,7 +537,7 @@ export const HistoryPage: React.FC = () => {
                     )}
 
                     {/* QE-40: Hủy đăng ký / rời danh sách chờ */}
-                    {eligibility && eligibility.canCancel && (
+                    {eligibility.showCancelAction && eligibility.canCancel && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -548,7 +551,7 @@ export const HistoryPage: React.FC = () => {
                         Hủy đăng ký
                       </Button>
                     )}
-                    {eligibility && !eligibility.canCancel && eligibility.isCutoffPassed && (
+                    {eligibility.showCancelAction && !eligibility.canCancel && eligibility.isCutoffPassed && (
                       <div className="flex flex-wrap items-center gap-2">
                         <Button
                           variant="outline"
