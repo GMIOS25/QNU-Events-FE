@@ -74,6 +74,14 @@ describe('RegistrationSlot component', () => {
       )
     );
     vi.spyOn(eventsApi, 'fetchMyRegistration').mockRejectedValue(new Error('NOT_FOUND'));
+    vi.spyOn(eventsApi, 'fetchMyAttendance').mockResolvedValue({
+      status: 'NOT_CHECKED_IN',
+      acceptedAt: null,
+      attemptCount: 0,
+      maxAttempts: 3,
+      remainingAttempts: 3,
+      canRetry: true,
+    });
   });
 
   it('renders quota summary and register button for students', async () => {
