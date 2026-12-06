@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Button } from './Button';
 import { AlertCircle } from 'lucide-react';
 
-interface ConfirmDialogProps {
+export interface ConfirmDialogProps {
   open: boolean;
   title: string;
-  description: string;
+  description: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
@@ -25,6 +25,19 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !loading) {
+        onCancel();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, loading, onCancel]);
+
   if (!open) return null;
 
   return (
@@ -32,6 +45,11 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="dialog-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) {
+          onCancel();
+        }
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs"
     >
       <div className="w-full max-w-md bg-white rounded-2xl p-6 shadow-xl border border-slate-200">
@@ -47,7 +65,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {title}
           </h3>
         </div>
-        <p className="text-sm text-slate-600 mb-6">{description}</p>
+        <div className="text-sm text-slate-600 mb-6">{description}</div>
         <div className="flex justify-end gap-3">
           <Button variant="outline" onClick={onCancel} disabled={loading}>
             {cancelLabel}

@@ -12,6 +12,7 @@ import type {
   EventQueryParams,
   RegistrationResponse,
   MyRegistrationResponse,
+  CancelRegistrationResponse,
   EventQrResponse,
   CheckInResponse,
   GpsCheckInRequest,
@@ -81,6 +82,14 @@ export async function registerEvent(eventId: string, key?: string): Promise<Regi
 
 export async function fetchMyRegistration(eventId: string): Promise<MyRegistrationResponse> {
   return apiClient<MyRegistrationResponse>(`/api/v1/events/${eventId}/registrations/me`);
+}
+
+export async function cancelRegistration(eventId: string, key?: string): Promise<CancelRegistrationResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  return apiClient<CancelRegistrationResponse>(`/api/v1/events/${eventId}/registrations/me`, {
+    method: 'DELETE',
+    idempotencyKey,
+  });
 }
 
 export async function fetchEventQr(eventId: string): Promise<EventQrResponse> {
