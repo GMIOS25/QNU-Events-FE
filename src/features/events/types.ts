@@ -39,6 +39,8 @@ export interface EventUpsert {
   allowedRadiusMeters?: number | null;
 }
 
+export type RegistrationStatus = 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | 'NO_SHOW';
+
 export interface EventSummary {
   id: string;
   title: string;
@@ -50,7 +52,7 @@ export interface EventSummary {
   remainingQuota: number;
   registrationOpen: boolean;
   attendanceOpen: boolean;
-  myRegistrationStatus?: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | null;
+  myRegistrationStatus?: RegistrationStatus | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -112,13 +114,25 @@ export interface Page<T> {
 export interface RegistrationResponse {
   id: string;
   status: string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
   alreadyRegistered: boolean;
 }
 
 export interface MyRegistrationResponse {
   id: string;
   status: string;
+  poolId?: string | null;
+  waitOrder?: number | null;
+  waitPosition?: number | null;
+  waitingAt?: string | null;
   registeredAt: string;
+}
+
+export interface CancelRegistrationResponse {
+  id: string;
+  status: 'CANCELLED';
 }
 
 export interface EventQrResponse {
