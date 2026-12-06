@@ -8,6 +8,7 @@ import { AttendanceSlot } from '../attendance';
 import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { EventCancelNotice, EventControlPanel } from './EventControlPanel';
 import { formatDateTime } from '../../lib/time';
 import {
   ArrowLeft,
@@ -161,6 +162,10 @@ export const EventDetailPage: React.FC = () => {
         </div>
       )}
 
+      {isOwner && isPublished && <EventControlPanel eventId={event.id} event={event} />}
+
+      {event.status === 'CANCELLED' && <EventCancelNotice event={event} />}
+
       {/* Main Event Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs mb-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
@@ -284,11 +289,13 @@ export const EventDetailPage: React.FC = () => {
 
         {/* Interactive Slots for Students and Owners */}
         <div className="space-y-6">
-          <RegistrationSlot
-            eventId={event.id}
-            event={event}
-            onRegistered={() => queryClient.invalidateQueries({ queryKey: ['event', id] })}
-          />
+          {event.status !== 'CANCELLED' && (
+            <RegistrationSlot
+              eventId={event.id}
+              event={event}
+              onRegistered={() => queryClient.invalidateQueries({ queryKey: ['event', id] })}
+            />
+          )}
 
           {isStudent && isPublished && (
             <AttendanceSlot

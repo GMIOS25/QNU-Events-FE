@@ -51,6 +51,9 @@ export interface EventSummary {
   registrationOpen: boolean;
   attendanceOpen: boolean;
   myRegistrationStatus?: 'REGISTERED' | 'WAITING_LIST' | 'CANCELLED' | null;
+  // Backend chỉ trả hai trường này từ QE-32; thiếu thì coi như AUTO / false.
+  attendanceManualState?: AttendanceManualState;
+  registrationClosedEarly?: boolean;
   status: 'DRAFT' | 'PUBLISHED' | 'CANCELLED';
   activityType: string;
   activityPoints: number;
@@ -75,6 +78,8 @@ export interface EventDetail extends EventSummary {
   version: number;
   previewedVersion?: number;
   publishedAt?: string;
+  cancelReason?: string | null;
+  cancelledAt?: string | null;
 }
 
 export interface PreviewResponse {
@@ -86,6 +91,10 @@ export interface PublishRequest {
   confirm: boolean;
   previewVersion: number;
 }
+
+export type AttendanceManualState = 'AUTO' | 'OPEN' | 'CLOSED';
+
+export type EventStateAction = 'OPEN_REG' | 'CLOSE_REG' | 'OPEN_ATT' | 'CLOSE_ATT' | 'AUTO_ATT';
 
 export interface OrgClass {
   id: string;
