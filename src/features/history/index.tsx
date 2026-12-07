@@ -1,14 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { fetchHistory, fetchAllHistory } from '../../api/events';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { fetchHistory, fetchAllHistory, cancelRegistration } from '../../api/events';
 import type { HistoryFilterParams, HistoryItem } from '../events/types';
 import { StatusBadge } from '../../components/StatusBadge';
 import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
+import { ErrorBanner } from '../../components/ErrorBanner';
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../lib/time';
+import { useNow } from '../../lib/useNow';
 import { AppealModal } from '../appeal/AppealModal';
 import { canOpenNewAppeal } from '../appeal/appealRules';
+import { evaluateCancelEligibility, mapCancelError } from '../registration/cancelRules';
+import { CancelRegistrationDialog } from '../registration/CancelRegistrationDialog';
 import { MyEvidenceDialog } from './MyEvidenceDialog';
 import {
   History,
@@ -23,6 +27,7 @@ import {
   RotateCcw,
   RefreshCw,
   MessageSquareWarning,
+  X,
   Image as ImageIcon,
 } from 'lucide-react';
 
@@ -70,6 +75,7 @@ export function computeHistoryKpis(items: HistoryItem[]) {
 }
 
 export const HistoryPage: React.FC = () => {
+  const queryClient = useQueryClient();
   const [attendanceStatus, setAttendanceStatus] = useState<string>('ALL');
   const [upcoming, setUpcoming] = useState<string>('ALL');
   const [academicYear, setAcademicYear] = useState<string>('');
@@ -79,11 +85,15 @@ export const HistoryPage: React.FC = () => {
   const [debouncedActivityType, setDebouncedActivityType] = useState<string>('');
   const [page, setPage] = useState<number>(0);
   const [appealItem, setAppealItem] = useState<HistoryItem | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<HistoryItem | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelErrorCode, setCancelErrorCode] = useState<string | undefined>(undefined);
+  const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
+  const [serverBlockedEventIds, setServerBlockedEventIds] = useState<Record<string, boolean>>({});
   const [evidenceItem, setEvidenceItem] = useState<HistoryItem | null>(null);
   // Ổn định tham chiếu để listener Escape trong MyEvidenceDialog không bị gắn lại mỗi lần render
   const closeEvidenceDialog = useCallback(() => setEvidenceItem(null), []);
-  // Chỉ dùng để ẩn nút khiếu nại với sự kiện chưa bắt đầu; điều kiện thật do server kiểm tra.
-  const [nowMs] = useState(() => Date.now());
+  const nowMs = useNow(15_000);
 
   // Debounce academicYear and activityType inputs (~350ms) to avoid firing API requests on every keystroke
   useEffect(() => {
@@ -174,6 +184,58 @@ export const HistoryPage: React.FC = () => {
     refetch();
     refetchSummary();
   };
+
+  const invalidateRegistrationQueries = (eventId: string) => {
+    const keys = [
+      ['history'],
+      ['events'],
+      ['event', eventId],
+      ['my-registration', eventId],
+      ['my-attendance', eventId],
+    ];
+    for (const queryKey of keys) {
+      queryClient.invalidateQueries({ queryKey });
+    }
+  };
+
+  const cancelMutation = useMutation({
+    mutationFn: ({ eventId }: { eventId: string; registrationStatus: 'REGISTERED' | 'WAITING_LIST' }) =>
+      cancelRegistration(eventId),
+    onSuccess: (_data, variables) => {
+      setCancelTarget(null);
+      setCancelError(null);
+      setCancelErrorCode(undefined);
+      setCancelSuccess(
+        variables.registrationStatus === 'WAITING_LIST'
+          ? 'Đã rời danh sách chờ thành công.'
+          : 'Đã hủy đăng ký thành công.'
+      );
+      invalidateRegistrationQueries(variables.eventId);
+    },
+    onError: (err, variables) => {
+      setCancelTarget(null);
+      setCancelSuccess(null);
+      const mapped = mapCancelError(err);
+      setCancelError(mapped.message);
+      setCancelErrorCode(mapped.code);
+      if (mapped.isCutoffError) {
+        setServerBlockedEventIds((prev) => ({ ...prev, [variables.eventId]: true }));
+      }
+      if (mapped.shouldRefetch) {
+        invalidateRegistrationQueries(variables.eventId);
+      }
+    },
+  });
+
+  const cancelTargetEligibility = cancelTarget
+    ? evaluateCancelEligibility({
+        status: cancelTarget.registrationStatus,
+        startAt: cancelTarget.startAt,
+        attendanceStatus: cancelTarget.attendanceStatus,
+        nowMs,
+        serverCutoffBlocked: Boolean(serverBlockedEventIds[cancelTarget.eventId]),
+      })
+    : null;
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -323,6 +385,36 @@ export const HistoryPage: React.FC = () => {
       </div>
 
       {/* Content */}
+      {cancelError && (
+        <ErrorBanner
+          message={cancelError}
+          code={cancelErrorCode}
+          onDismiss={() => {
+            setCancelError(null);
+            setCancelErrorCode(undefined);
+          }}
+          className="mb-4"
+        />
+      )}
+
+      {cancelSuccess && (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-3 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800"
+        >
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="flex-1 text-sm font-medium text-emerald-900">{cancelSuccess}</p>
+          <button
+            type="button"
+            onClick={() => setCancelSuccess(null)}
+            className="text-emerald-600 hover:text-emerald-800 p-1 rounded-md hover:bg-emerald-100 transition-colors cursor-pointer"
+            aria-label="Đóng thông báo thành công"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
           Đang tải lịch sử tham gia sự kiện...
@@ -346,7 +438,16 @@ export const HistoryPage: React.FC = () => {
       ) : historyItems && historyItems.length > 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
           <div className="divide-y divide-slate-100">
-            {historyItems.map((item) => (
+            {historyItems.map((item) => {
+              const eligibility = evaluateCancelEligibility({
+                status: item.registrationStatus,
+                startAt: item.startAt,
+                attendanceStatus: item.attendanceStatus,
+                nowMs,
+                serverCutoffBlocked: Boolean(serverBlockedEventIds[item.eventId]),
+              });
+
+              return (
               <div key={item.eventId} className="p-5 sm:p-6 hover:bg-slate-50/60 transition-colors">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1.5">
@@ -426,7 +527,7 @@ export const HistoryPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0">
                     {item.attendanceStatus === 'ACCEPTED' ? (
                       <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                         <Award className="w-3.5 h-3.5 text-amber-600" />
@@ -438,6 +539,37 @@ export const HistoryPage: React.FC = () => {
                         <Award className="w-3.5 h-3.5 text-slate-400" />
                         {item.activityPoints} điểm ({item.activityType})
                       </span>
+                    )}
+
+                    {/* QE-40: Hủy đăng ký / rời danh sách chờ */}
+                    {eligibility.showCancelAction && eligibility.canCancel && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setCancelError(null);
+                          setCancelErrorCode(undefined);
+                          setCancelTarget(item);
+                        }}
+                        className="border-red-200 text-red-700 hover:bg-red-50"
+                      >
+                        Hủy đăng ký
+                      </Button>
+                    )}
+                    {eligibility.showCancelAction && !eligibility.canCancel && eligibility.isCutoffPassed && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled
+                          className="border-red-200 text-red-700"
+                        >
+                          Hủy đăng ký
+                        </Button>
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                          Đã quá mốc hủy 12h ({formatDateTime(eligibility.cutoffAt)})
+                        </span>
+                      </div>
                     )}
 
                     {/* QE-162: SV xem ảnh minh chứng của chính mình qua API proxy bảo mật */}
@@ -483,7 +615,8 @@ export const HistoryPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Pagination Controls */}
@@ -550,6 +683,29 @@ export const HistoryPage: React.FC = () => {
           onClose={closeEvidenceDialog}
         />
       )}
+
+      <CancelRegistrationDialog
+        open={Boolean(cancelTarget)}
+        eventTitle={cancelTarget?.title}
+        registrationStatus={
+          cancelTarget?.registrationStatus === 'WAITING_LIST' ? 'WAITING_LIST' : 'REGISTERED'
+        }
+        cutoffAt={cancelTargetEligibility?.cutoffAt}
+        loading={cancelMutation.isPending}
+        onConfirm={() => {
+          if (!cancelTarget || cancelMutation.isPending) return;
+          cancelMutation.mutate({
+            eventId: cancelTarget.eventId,
+            registrationStatus:
+              cancelTarget.registrationStatus === 'WAITING_LIST' ? 'WAITING_LIST' : 'REGISTERED',
+          });
+        }}
+        onCancel={() => {
+          if (!cancelMutation.isPending) {
+            setCancelTarget(null);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -13,6 +13,7 @@ vi.mock('../api/events', () => ({
   publishEvent: vi.fn(),
   fetchMyRegistration: vi.fn(),
   registerEvent: vi.fn(),
+  cancelRegistration: vi.fn(),
   checkInQr: vi.fn(),
 }));
 
