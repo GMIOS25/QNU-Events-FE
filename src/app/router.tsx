@@ -10,6 +10,7 @@ import { EventQrPage } from '../features/events/EventQrPage';
 import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
+import { AdminImporterPage } from '../features/importer/AdminImporterPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
 
 export const router = createBrowserRouter([
@@ -74,6 +75,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['SYSTEM_ADMIN']}>
             <ClassAssignmentsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'admin/imports',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <AdminImporterPage />
           </RequireRole>
         ),
       },
