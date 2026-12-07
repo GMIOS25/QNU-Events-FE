@@ -9,7 +9,7 @@ import { formatDateTime, formatElapsed } from '../../../lib/time';
 import { useNow } from '../../../lib/useNow';
 import { CATEGORY_LABELS } from '../appealRules';
 import { DECISION_NOTE_MAX, type AppealDecision, type AppealDto, type AppealRole } from '../types';
-import { EvidenceImage } from './EvidenceImage';
+import { SecureEvidenceImage } from '../../evidence/SecureEvidenceImage';
 
 const ROLE_LABELS: Record<AppealRole, string> = { CVHT: 'Cố vấn học tập', EVENT_OWNER: 'Ban tổ chức' };
 const STATUS_LABELS = { PENDING: 'Đang chờ xử lý', ACCEPTED: 'Đã chấp nhận', REJECTED: 'Đã bác', EXPIRED: 'Hết hạn' };
@@ -148,7 +148,7 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
         {current.evidenceId && (
           <section>
             <h4 className="text-sm font-semibold text-slate-800 mb-1">Minh chứng</h4>
-            <EvidenceImage evidenceId={current.evidenceId} studentName={studentName} />
+            <SecureEvidenceImage evidenceId={current.evidenceId} alt={`Ảnh minh chứng của ${studentName}`} />
           </section>
         )}
 

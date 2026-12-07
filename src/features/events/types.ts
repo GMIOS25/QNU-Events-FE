@@ -281,6 +281,9 @@ export interface HistoryItem {
   // ---- Sprint 2 (QE-58): các trường TÙY CHỌN, vắng mặt trong JSON khi không có dữ liệu ----
   // Minh chứng mới nhất của SV cho sự kiện.
   evidenceStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  // QE-24/QE-162 (BE PR #88): id của chính minh chứng ở evidenceStatus; có mặt khi và chỉ khi có evidenceStatus,
+  // kể cả sự kiện/đăng ký CANCELLED. Xem ảnh qua GET /review/evidences/{evidenceId}/file (404 nếu đã dọn).
+  evidenceId?: string;
   // Lý do BCS từ chối; chỉ có khi evidenceStatus = 'REJECTED'.
   evidenceRejectionReason?: string;
   // Đơn khiếu nại mới nhất (ưu tiên Vòng 2 nếu đã phúc khảo).
