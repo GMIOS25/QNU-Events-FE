@@ -2,6 +2,7 @@ import React, { useCallback, useState, useEffect, useRef } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiErrorException } from '../../api/client';
 import { checkInQr, checkInGps, fetchMyAttendance } from '../../api/events';
+import { SecureEvidenceImage } from '../evidence/SecureEvidenceImage';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -153,6 +154,13 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const isRejectedEvidence =
     !acceptedAt && !isPendingEvidence && myAttendance?.status === 'REJECTED';
   const rejectedReason = isRejectedEvidence ? myAttendance?.rejectionReason ?? null : null;
+  // QE-162: ảnh SV đã nộp, chỉ tải qua API proxy khi SV chủ động bấm xem
+  const ownEvidenceId = resolveOwnEvidenceId({
+    showsEvidence: isPendingEvidence || isRejectedEvidence,
+    hasActiveOptimisticPending,
+    localEvidenceId: localPendingEvidence?.evidenceId,
+    serverEvidenceId: myAttendance?.evidenceId,
+  });
 
   const maxAttempts = localMaxAttempts ?? myAttendance?.maxAttempts ?? 3;
   const attemptCount = Math.max(localAttemptCount ?? 0, myAttendance?.attemptCount ?? 0);
@@ -545,6 +553,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                   Hồ sơ minh chứng đang ở trạng thái <strong>Chờ duyệt (PENDING)</strong> — chưa được tính là đã điểm danh cho đến khi Ban cán sự phê duyệt.
                   {pendingSubmittedAt ? ` Thời điểm nộp: ${formatDateTime(pendingSubmittedAt)}.` : ''}
                 </p>
+                {ownEvidenceId && <OwnEvidenceToggle evidenceId={ownEvidenceId} />}
               </div>
             </div>
           )}
@@ -567,6 +576,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                     ? 'Bạn có thể nộp lại ảnh minh chứng rõ nét hơn trong thời hạn cho phép hoặc gửi khiếu nại.'
                     : 'Đã quá hạn nộp minh chứng. Bạn có thể gửi khiếu nại nếu cần xem xét lại.'}
                 </p>
+                {ownEvidenceId && <OwnEvidenceToggle evidenceId={ownEvidenceId} />}
               </div>
             </div>
           )}
@@ -886,3 +896,37 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     </div>
   );
 };
+
+/** QE-162: nút bật/tắt xem ảnh minh chứng đã nộp (tải qua API proxy bảo mật, không URL công khai). */
+export const OwnEvidenceToggle: React.FC<{ evidenceId: string }> = ({ evidenceId }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2 space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="text-xs font-medium underline cursor-pointer"
+        aria-expanded={open}
+      >
+        {open ? 'Ẩn ảnh đã nộp' : 'Xem ảnh đã nộp'}
+      </button>
+      {open && <SecureEvidenceImage evidenceId={evidenceId} alt="Ảnh minh chứng của tôi" />}
+    </div>
+  );
+};
+
+/**
+ * QE-162 (review FE #37): ảnh minh chứng SV đã nộp để xem. Khi vừa nộp lại (optimistic pending còn hiệu lực)
+ * phải ưu tiên bản mới của client — dữ liệu server lúc đó có thể vẫn là bản cũ bị từ chối — khớp thứ tự
+ * ưu tiên của pendingSubmittedAt.
+ */
+export function resolveOwnEvidenceId(input: {
+  showsEvidence: boolean;
+  hasActiveOptimisticPending: boolean;
+  localEvidenceId?: string | null;
+  serverEvidenceId?: string | null;
+}): string | null {
+  if (!input.showsEvidence) return null;
+  if (input.hasActiveOptimisticPending && input.localEvidenceId) return input.localEvidenceId;
+  return input.serverEvidenceId ?? null;
+}

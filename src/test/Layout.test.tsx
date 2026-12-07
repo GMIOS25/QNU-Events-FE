@@ -23,9 +23,9 @@ vi.mock('../features/auth/AuthContext', () => ({
   }),
 }));
 
-function renderLayout() {
+function renderLayout(initialEntry = '/events') {
   render(
-    <MemoryRouter initialEntries={['/events']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route path="events" element={<div>Trang sự kiện</div>} />
@@ -46,14 +46,15 @@ describe('Layout navigation', () => {
     setUserRoles(['STUDENT']);
   });
 
-  it('shows the assignment link and the admin workspace title to a system admin', () => {
+  it('shows the assignment and import links and admin workspace title to a system admin', () => {
     setUserRoles(['SYSTEM_ADMIN']);
-    renderLayout();
+    renderLayout('/admin/imports');
 
-    const link = screen.getByRole('link', { name: 'Phân công BCS / CVHT' });
-    expect(link).toHaveAttribute('href', '/admin/assignments');
+    const assignmentLink = screen.getByRole('link', { name: 'Phân công BCS / CVHT' });
+    expect(assignmentLink).toHaveAttribute('href', '/admin/assignments');
     const importLink = screen.getByRole('link', { name: 'Nhập dữ liệu' });
     expect(importLink).toHaveAttribute('href', '/admin/imports');
+    expect(importLink.className).toContain('bg-[#E5F4FC]');
     expect(screen.getByText('Không gian quản trị hệ thống')).toBeInTheDocument();
   });
 
@@ -65,7 +66,7 @@ describe('Layout navigation', () => {
     expect(screen.getByText('Không gian sinh viên')).toBeInTheDocument();
   });
 
-  it('keeps the owner workspace title for event owners', () => {
+  it('keeps the owner workspace title and hides admin links for event owners', () => {
     setUserRoles(['EVENT_OWNER']);
     renderLayout();
 
@@ -74,7 +75,7 @@ describe('Layout navigation', () => {
     expect(screen.getByText('Không gian tổ chức sự kiện')).toBeInTheDocument();
   });
 
-  it('keeps the CVHT workspace title and icon when the user is also an admin', () => {
+  it('keeps the CVHT workspace title and icon while showing admin links when the user is also an admin', () => {
     setUserRoles(['CVHT', 'SYSTEM_ADMIN']);
     renderLayout();
 

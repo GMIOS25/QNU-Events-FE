@@ -12,6 +12,10 @@ export type ImportMode = 'UPSERT' | 'CREATE_ONLY' | 'SKIP_EXISTING';
 
 export type TemplateFormat = 'csv' | 'xlsx';
 
+export type ImporterTopTab = 'catalogs' | 'students';
+
+export type ImportIssueFilter = 'ALL' | 'ERROR' | 'WARNING';
+
 export interface ImportSummary {
   totalRows: number;
   validRows: number;
@@ -58,9 +62,11 @@ export interface CatalogImportOptions {
   allowHierarchyChange?: boolean;
 }
 
-export type ImporterTopTab = 'catalogs' | 'students';
-
-export type ImportIssueFilter = 'ALL' | 'ERROR' | 'WARNING';
+export interface StudentImportOptions {
+  importMode?: ImportMode;
+  dryRun?: boolean;
+  allowClassTransfer?: boolean;
+}
 
 export interface CatalogStepConfig {
   key: CatalogEntityKey;

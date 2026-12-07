@@ -20,6 +20,8 @@ import { ImportReportPanel } from './ImportReportPanel';
 import {
   CATALOG_STEPS,
   describeImportApiError,
+  extractImportErrorCode,
+  formatFileSize,
   IMPORT_MODE_OPTIONS,
   INVALIDATE_CLASSES_STEPS,
   triggerBlobDownload,
@@ -27,11 +29,9 @@ import {
 } from './importUtils';
 import type { CatalogEntityKey, ImportMode, ImportReport, TemplateFormat } from './types';
 
-function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+interface ApiErrorState {
+  message: string;
+  code: string | null;
 }
 
 export const OrganizationCatalogImportTab: React.FC = () => {
@@ -45,13 +45,14 @@ export const OrganizationCatalogImportTab: React.FC = () => {
   const [activeStepKey, setActiveStepKey] = useState<CatalogEntityKey>('departments');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<ApiErrorState | null>(null);
   const [importMode, setImportMode] = useState<ImportMode>('UPSERT');
   const [allowHierarchyChange, setAllowHierarchyChange] = useState(false);
   const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<TemplateFormat | null>(null);
   const [reportsByStep, setReportsByStep] = useState<Partial<Record<CatalogEntityKey, ImportReport>>>({});
   const [completedSteps, setCompletedSteps] = useState<Partial<Record<CatalogEntityKey, boolean>>>({});
+  const [reportRenderKey, setReportRenderKey] = useState(0);
 
   const activeStepIndex = CATALOG_STEPS.findIndex((step) => step.key === activeStepKey);
   const activeStep = CATALOG_STEPS[activeStepIndex] ?? CATALOG_STEPS[0];
@@ -125,6 +126,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
       setApiError(null);
       setConfirmCommitOpen(false);
       setReportsByStep((prev) => ({ ...prev, [variables.entity]: report }));
+      setReportRenderKey((prev) => prev + 1);
 
       if (variables.dryRun) {
         info(
@@ -148,7 +150,8 @@ export const OrganizationCatalogImportTab: React.FC = () => {
     onError: (err) => {
       setConfirmCommitOpen(false);
       const message = describeImportApiError(err);
-      setApiError(message);
+      const code = extractImportErrorCode(err);
+      setApiError({ message, code });
       error(message);
     },
   });
@@ -162,7 +165,8 @@ export const OrganizationCatalogImportTab: React.FC = () => {
       success(`Đã tải tệp mẫu ${format.toUpperCase()} cho ${activeStep.shortLabel}.`);
     } catch (err) {
       const message = describeImportApiError(err, 'Không thể tải tệp mẫu nhập dữ liệu.');
-      setApiError(message);
+      const code = extractImportErrorCode(err);
+      setApiError({ message, code });
       error(message);
     } finally {
       setDownloadingFormat(null);
@@ -261,7 +265,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
                         : 'bg-white border-[#DCE5EE] text-[#25435E] hover:bg-slate-50'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <p
                       className={`text-xs font-semibold uppercase tracking-wider ${
                         isActive ? 'text-[#0789B7]' : isDone ? 'text-emerald-700' : 'text-[#73899B]'
@@ -269,7 +273,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
                     >
                       Bước {step.stepNumber} / 4
                     </p>
-                    <p className="text-sm font-bold mt-0.5">{step.shortLabel}</p>
+                    <p className="text-sm font-bold mt-0.5 break-words">{step.shortLabel}</p>
                   </div>
                   {isDone && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 shrink-0">
@@ -285,12 +289,12 @@ export const OrganizationCatalogImportTab: React.FC = () => {
       </nav>
 
       {/* Active Step Workspace Card */}
-      <div className="bg-white rounded-2xl border border-[#DCE5EE] shadow-2xs p-5 sm:p-6 space-y-5">
+      <div className="bg-white rounded-2xl border border-[#DCE5EE] shadow-2xs p-4 sm:p-6 space-y-5 min-w-0">
         <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <h2 className="text-lg font-bold text-[#25435E]">{activeStep.title}</h2>
-            <p className="text-sm text-slate-600">{activeStep.description}</p>
-            <p className="text-xs text-slate-500">{activeStep.requiredColumnsHint}</p>
+            <p className="text-sm text-slate-600 break-words">{activeStep.description}</p>
+            <p className="text-xs text-slate-500 break-words">{activeStep.requiredColumnsHint}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -322,21 +326,28 @@ export const OrganizationCatalogImportTab: React.FC = () => {
         {isPreviousStepPending && previousStep && (
           <div
             role="note"
-            className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 flex items-start gap-2.5"
+            className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-900 flex items-start gap-2.5 min-w-0"
           >
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <p>
+            <p className="min-w-0 flex-1 break-words">
               Khuyến nghị hoàn tất <span className="font-semibold">{previousStep.shortLabel}</span> trước khi nhập{' '}
               <span className="font-semibold">{activeStep.shortLabel}</span> để tránh lỗi thiếu dữ liệu tham chiếu (trừ khi dữ liệu nền đã được nhập trước đó).
             </p>
           </div>
         )}
 
-        {apiError && <ErrorBanner message={apiError} onDismiss={() => setApiError(null)} />}
+        {apiError && (
+          <ErrorBanner
+            message={apiError.message}
+            code={apiError.code ?? undefined}
+            onDismiss={() => setApiError(null)}
+            className="[&>div]:min-w-0 break-words [&_p]:break-words"
+          />
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* File Picker */}
-          <div className="space-y-2">
+          <div className="space-y-2 min-w-0">
             <label htmlFor={fileInputId} className="block text-sm font-medium text-slate-700">
               Chọn tệp dữ liệu (.csv hoặc .xlsx, tối đa 10 MB)
             </label>
@@ -349,7 +360,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
               aria-invalid={Boolean(fileError)}
               onChange={handleFileChange}
               data-testid="catalog-file-input"
-              className="block w-full text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-medium file:bg-white file:text-slate-700 hover:file:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0789B7] rounded-xl border border-slate-200 bg-slate-50/50 p-2 disabled:opacity-50"
+              className="block w-full max-w-full min-w-0 text-xs text-slate-700 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-medium file:bg-white file:text-slate-700 hover:file:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0789B7] rounded-xl border border-slate-200 bg-slate-50/50 p-2 disabled:opacity-50"
             />
 
             {fileError && (
@@ -383,7 +394,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
           </div>
 
           {/* Import Mode & Hierarchy Option */}
-          <div className="space-y-4">
+          <div className="space-y-4 min-w-0">
             <div className="space-y-1.5">
               <label htmlFor={modeSelectId} className="block text-sm font-medium text-slate-700">
                 Chế độ xử lý bản ghi trùng (importMode)
@@ -408,27 +419,27 @@ export const OrganizationCatalogImportTab: React.FC = () => {
 
             {activeStep.supportsHierarchyChange && (
               <div
-                className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                className={`rounded-xl border p-3.5 space-y-2 transition-colors min-w-0 ${
                   allowHierarchyChange
                     ? 'bg-amber-50 border-amber-300 text-amber-950'
                     : 'bg-slate-50 border-slate-200 text-slate-700'
                 }`}
               >
-                <label className="flex items-start gap-2.5 text-sm font-medium cursor-pointer">
+                <label className="flex items-start gap-2.5 text-sm font-medium cursor-pointer min-w-0">
                   <input
                     id={hierarchyCheckboxId}
                     type="checkbox"
                     checked={allowHierarchyChange}
                     disabled={importMutation.isPending}
                     onChange={(e) => setAllowHierarchyChange(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0789B7] focus:ring-[#0789B7]"
+                    className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0789B7] focus:ring-[#0789B7] shrink-0"
                   />
-                  <span>{activeStep.hierarchyChangeLabel}</span>
+                  <span className="min-w-0 flex-1 break-words">{activeStep.hierarchyChangeLabel}</span>
                 </label>
                 {activeStep.hierarchyChangeWarning && (
-                  <div className="flex items-start gap-2 text-xs text-amber-800 pl-6">
+                  <div className="flex items-start gap-2 text-xs text-amber-800 pl-6 min-w-0">
                     <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <p>{activeStep.hierarchyChangeWarning}</p>
+                    <p className="min-w-0 flex-1 break-words">{activeStep.hierarchyChangeWarning}</p>
                   </div>
                 )}
               </div>
@@ -483,7 +494,12 @@ export const OrganizationCatalogImportTab: React.FC = () => {
       </div>
 
       {/* Report Panel */}
-      {currentReport && <ImportReportPanel report={currentReport} />}
+      {currentReport && (
+        <ImportReportPanel
+          key={`${activeStep.key}-${reportRenderKey}`}
+          report={currentReport}
+        />
+      )}
 
       {/* Confirmation Dialog for partial commit (errors > 0) or allowHierarchyChange */}
       <ConfirmDialog

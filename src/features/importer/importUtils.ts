@@ -10,8 +10,10 @@ import type {
 
 export const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024;
 export const ALLOWED_IMPORT_EXTENSIONS = ['.csv', '.xlsx'] as const;
+export const STUDENT_TEMPLATE_BASE_NAME = 'qnu-students-template';
 
 const FORMULA_TRIGGER_REGEX = /^[=+\-@\t\r]/;
+const CLASS_TRANSFER_ERROR_CODE = 'ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION';
 
 export const CATALOG_STEPS: readonly CatalogStepConfig[] = [
   {
@@ -122,6 +124,19 @@ export function validateImportFile(file: File | null | undefined): string | null
   return null;
 }
 
+/**
+ * Extracts a canonical ApiError code when available (ignoring synthetic UNKNOWN_ERROR fallbacks).
+ */
+export function extractImportErrorCode(err: unknown): string | null {
+  const candidate = err as { apiError?: ApiError } | null;
+  const apiError = err instanceof ApiErrorException ? err.apiError : candidate?.apiError;
+  const code = apiError?.code?.trim();
+  if (!code || code === 'UNKNOWN_ERROR') {
+    return null;
+  }
+  return code;
+}
+
 function extractMissingColumns(apiError?: ApiError): string[] {
   const raw = apiError?.details?.missingColumns;
   if (!Array.isArray(raw)) {
@@ -140,8 +155,17 @@ function extractFieldErrors(apiError?: ApiError): string[] {
   );
 }
 
+function formatShortTraceId(traceId?: string): string | null {
+  const trimmed = traceId?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.length > 8 ? trimmed.slice(0, 8) : trimmed;
+}
+
 /**
- * Maps import API failures (FILE_*, missingColumns, 401/403/413/415/422) into clear Vietnamese messages.
+ * Maps import API failures (FILE_*, missingColumns, VALIDATION_FAILED, 401/403/413/415/422, 5xx)
+ * into clear Vietnamese messages without leaking stack traces or sensitive values.
  */
 export function describeImportApiError(
   err: unknown,
@@ -155,7 +179,7 @@ export function describeImportApiError(
     return fallback;
   }
 
-  const code = apiError?.code;
+  const code = apiError?.code?.trim();
 
   switch (code) {
     case 'FILE_EMPTY':
@@ -181,19 +205,31 @@ export function describeImportApiError(
       return 'Số dòng dữ liệu vượt quá giới hạn tối đa 10.000 dòng mỗi lần nhập.';
     case 'FORBIDDEN':
       return 'Bạn không có quyền Quản trị hệ thống (SYSTEM_ADMIN) để thực hiện nhập dữ liệu.';
-    case 'UNAUTHENTICATED':
     case 'SESSION_EXPIRED':
+      return apiError?.message || 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
     case 'SESSION_REVOKED':
+      return apiError?.message || 'Phiên đăng nhập đã bị thu hồi. Vui lòng đăng nhập lại.';
+    case 'UNAUTHENTICATED':
       return apiError?.message || 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.';
     case 'VALIDATION_FAILED': {
       const base = apiError?.message || 'Tham số yêu cầu không hợp lệ.';
       const fieldReasons = extractFieldErrors(apiError);
       return fieldReasons.length > 0 ? `${base} (${fieldReasons.join(' ')})` : base;
     }
+    case 'INTERNAL_ERROR': {
+      const base = apiError?.message || 'Lỗi hệ thống máy chủ khi xử lý tệp nhập dữ liệu. Vui lòng thử lại sau.';
+      const shortTraceId = formatShortTraceId(apiError?.traceId);
+      return shortTraceId ? `${base} (Mã tra cứu: ${shortTraceId})` : base;
+    }
     default:
       break;
   }
 
+  if (status !== undefined && status >= 500) {
+    const base = apiError?.message || 'Lỗi hệ thống máy chủ khi xử lý tệp nhập dữ liệu. Vui lòng thử lại sau.';
+    const shortTraceId = formatShortTraceId(apiError?.traceId);
+    return shortTraceId ? `${base} (Mã tra cứu: ${shortTraceId})` : base;
+  }
   if (status === 403) {
     return 'Bạn không có quyền Quản trị hệ thống (SYSTEM_ADMIN) để thực hiện nhập dữ liệu.';
   }
@@ -215,14 +251,17 @@ export function describeImportApiError(
 
 /**
  * Neutralizes spreadsheet formula injection by prefixing an apostrophe before values
- * starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (checked prior to trimming).
+ * starting with `=`, `+`, `-`, `@`, `\t`, or `\r` on either the raw string or trimStart().
  */
 export function neutralizeCsvFormula(value: string | number | null | undefined): string {
   if (value === null || value === undefined) {
     return '';
   }
   const text = String(value);
-  if (text.length > 0 && FORMULA_TRIGGER_REGEX.test(text)) {
+  if (
+    text.length > 0 &&
+    (FORMULA_TRIGGER_REGEX.test(text) || FORMULA_TRIGGER_REGEX.test(text.trimStart()))
+  ) {
     return `'${text}`;
   }
   return text;
@@ -241,7 +280,7 @@ export function escapeCsvCell(value: string | number | null | undefined): string
 
 /**
  * Serializes import row errors (and optional warnings) into a UTF-8 BOM CSV string
- * with spreadsheet formula injection neutralization on every cell.
+ * with CRLF line endings and spreadsheet formula injection neutralization on every cell.
  */
 export function exportErrorsToCsv(
   errors: readonly ImportRowError[],
@@ -279,6 +318,17 @@ export function exportErrorsToCsv(
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
+/**
+ * Builds the deterministic CSV error/warning export filename from an ImportReport.
+ */
+export function buildErrorExportFileName(report: Pick<ImportReport, 'entityType' | 'fileName'>): string {
+  const baseName = report.fileName.replace(/\.[^.]+$/, '') || report.entityType.toLowerCase();
+  return `${baseName}-import-issues.csv`;
+}
+
+/**
+ * Triggers a client-side file download from a Blob without relying on Content-Disposition.
+ */
 export function triggerBlobDownload(blob: Blob, fileName: string): void {
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return;
@@ -299,13 +349,41 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   }
 }
 
-export function buildErrorExportFileName(report: Pick<ImportReport, 'entityType' | 'fileName'>): string {
-  const baseName = report.fileName.replace(/\.[^.]+$/, '') || report.entityType.toLowerCase();
-  return `${baseName}-import-issues.csv`;
-}
-
+/**
+ * Exports all errors and warnings from an ImportReport as a formula-safe UTF-8 BOM CSV file.
+ */
 export function downloadImportIssuesCsv(report: ImportReport): void {
   const csv = exportErrorsToCsv(report.errors, report.warnings);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   triggerBlobDownload(blob, buildErrorExportFileName(report));
+}
+
+/**
+ * Counts row errors blocked due to class transfer requiring explicit admin confirmation.
+ */
+export function countClassTransferBlockedErrors(
+  report: Pick<ImportReport, 'errors'> | null | undefined
+): number {
+  if (!report?.errors?.length) {
+    return 0;
+  }
+  return report.errors.filter((err) => err.errorCode === CLASS_TRANSFER_ERROR_CODE).length;
+}
+
+/**
+ * Formats byte sizes for selected import file previews.
+ */
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb >= 100 ? Math.round(kb) : kb.toFixed(1)} KB`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(2)} MB`;
 }
