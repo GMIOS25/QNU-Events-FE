@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { fetchHistory, fetchAllHistory, cancelRegistration } from '../../api/events';
 import type { HistoryFilterParams, HistoryItem } from '../events/types';
@@ -13,6 +13,7 @@ import { AppealModal } from '../appeal/AppealModal';
 import { canOpenNewAppeal } from '../appeal/appealRules';
 import { evaluateCancelEligibility, mapCancelError } from '../registration/cancelRules';
 import { CancelRegistrationDialog } from '../registration/CancelRegistrationDialog';
+import { MyEvidenceDialog } from './MyEvidenceDialog';
 import {
   History,
   Award,
@@ -27,6 +28,7 @@ import {
   RefreshCw,
   MessageSquareWarning,
   X,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 const ATTENDANCE_METHOD_LABELS: Record<HistoryItem['method'], string> = {
@@ -88,6 +90,9 @@ export const HistoryPage: React.FC = () => {
   const [cancelErrorCode, setCancelErrorCode] = useState<string | undefined>(undefined);
   const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
   const [serverBlockedEventIds, setServerBlockedEventIds] = useState<Record<string, boolean>>({});
+  const [evidenceItem, setEvidenceItem] = useState<HistoryItem | null>(null);
+  // Ổn định tham chiếu để listener Escape trong MyEvidenceDialog không bị gắn lại mỗi lần render
+  const closeEvidenceDialog = useCallback(() => setEvidenceItem(null), []);
   const nowMs = useNow(15_000);
 
   // Debounce academicYear and activityType inputs (~350ms) to avoid firing API requests on every keystroke
@@ -567,6 +572,18 @@ export const HistoryPage: React.FC = () => {
                       </div>
                     )}
 
+                    {/* QE-162: SV xem ảnh minh chứng của chính mình qua API proxy bảo mật */}
+                    {item.evidenceId && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEvidenceItem(item)}
+                        icon={<ImageIcon className="w-3.5 h-3.5" />}
+                      >
+                        Xem minh chứng
+                      </Button>
+                    )}
+
                     {/* QE-156: khiếu nại vòng 1 / xem tiến trình & phúc khảo vòng 2 */}
                     {item.appealStatus ? (
                       <Button
@@ -657,6 +674,15 @@ export const HistoryPage: React.FC = () => {
       )}
 
       {appealItem && <AppealModal item={appealItem} onClose={() => setAppealItem(null)} />}
+      {evidenceItem?.evidenceId && (
+        <MyEvidenceDialog
+          evidenceId={evidenceItem.evidenceId}
+          eventTitle={evidenceItem.title}
+          evidenceStatus={evidenceItem.evidenceStatus}
+          rejectionReason={evidenceItem.evidenceRejectionReason}
+          onClose={closeEvidenceDialog}
+        />
+      )}
 
       <CancelRegistrationDialog
         open={Boolean(cancelTarget)}

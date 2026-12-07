@@ -22,6 +22,7 @@ import type {
   MyAttendanceResponse,
   HistoryItem,
   HistoryFilterParams,
+  EventStateAction,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -61,6 +62,20 @@ export async function publishEvent(id: string, data: PublishRequest): Promise<Ev
   return apiClient<EventDetail>(`/api/v1/events/${id}/publish`, {
     method: 'POST',
     body: JSON.stringify(data),
+  });
+}
+
+export async function updateEventState(id: string, action: EventStateAction): Promise<EventDetail> {
+  return apiClient<EventDetail>(`/api/v1/events/${id}/state`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action }),
+  });
+}
+
+export async function cancelEvent(id: string, reason: string): Promise<EventDetail> {
+  return apiClient<EventDetail>(`/api/v1/events/${id}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
   });
 }
 
