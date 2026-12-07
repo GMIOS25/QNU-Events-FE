@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Building2, Users } from 'lucide-react';
 import { useInRouterContext, useSearchParams } from 'react-router-dom';
-import { Button } from '../../components/Button';
-import { EmptyState } from '../../components/EmptyState';
+import { OrganizationCatalogImportTab } from './OrganizationCatalogImportTab';
 import { StudentImportTab } from './StudentImportTab';
 import type { ImporterTopTab } from './types';
 
@@ -66,20 +65,7 @@ const AdminImporterPageView: React.FC<AdminImporterPageViewProps> = ({
 
       {activeTab === 'catalogs' ? (
         <div id="importer-panel-catalogs" role="tabpanel" aria-labelledby="importer-tab-catalogs">
-          <EmptyState
-            icon={<Building2 className="w-6 h-6" aria-hidden="true" />}
-            title="Phân hệ Danh mục tổ chức (QE-104)"
-            description="Khu vực nhập danh mục Khoa, Ngành, Khóa/CTĐT và Lớp sinh hoạt thuộc nhánh QE-104. Bạn có thể chuyển sang tab Sinh viên để nhập hồ sơ sinh viên QNU."
-            action={
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => onTabChange('students')}
-              >
-                Chuyển sang nhập Sinh viên
-              </Button>
-            }
-          />
+          <OrganizationCatalogImportTab />
         </div>
       ) : (
         <div id="importer-panel-students" role="tabpanel" aria-labelledby="importer-tab-students">
@@ -93,7 +79,7 @@ const AdminImporterPageView: React.FC<AdminImporterPageViewProps> = ({
 const RouterBackedAdminImporterPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab: ImporterTopTab =
-    searchParams.get('tab') === 'catalogs' ? 'catalogs' : 'students';
+    searchParams.get('tab') === 'students' ? 'students' : 'catalogs';
 
   const handleTabChange = (nextTab: ImporterTopTab) => {
     setSearchParams(
@@ -110,7 +96,7 @@ const RouterBackedAdminImporterPage: React.FC = () => {
 };
 
 const StandaloneAdminImporterPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ImporterTopTab>('students');
+  const [activeTab, setActiveTab] = useState<ImporterTopTab>('catalogs');
   return <AdminImporterPageView activeTab={activeTab} onTabChange={setActiveTab} />;
 };
 

@@ -186,18 +186,19 @@ interface AppealDto {
 
 ## 7. Import CSV/Excel, Export & Audit Logs (`QE-104`, `QE-62`, `QE-63`, `QE-23`)
 
-| Method | Endpoint | Quyền hạn | Request | Response | Tham chiếu |
+| Method | Endpoint | Quyền hạn | Request / Query | Response | Tham chiếu |
 |---|---|---|---|---|---|
-| `POST` | `/api/v1/admin/imports/departments` | `SYSTEM_ADMIN` | `multipart/form-data`: `file` | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/department-import-contract.md` |
-| `POST` | `/api/v1/admin/imports/specializations` | `SYSTEM_ADMIN` | `multipart/form-data`: `file` | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/specialization-import-contract.md` |
-| `POST` | `/api/v1/admin/imports/intake-programs` | `SYSTEM_ADMIN` | `multipart/form-data`: `file` | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/intake-program-import-contract.md` |
-| `POST` | `/api/v1/admin/imports/classes` | `SYSTEM_ADMIN` | `multipart/form-data`: `file` | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/class-import-contract.md` |
+| `POST` | `/api/v1/admin/imports/departments` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?` (`UPSERT`\|`CREATE_ONLY`\|`SKIP_EXISTING`), `dryRun?` (`boolean`) | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/department-import-contract.md` |
+| `POST` | `/api/v1/admin/imports/specializations` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?`, `dryRun?`, `allowHierarchyChange?` (`boolean`, mặc định `false`) | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/specialization-import-contract.md` |
+| `POST` | `/api/v1/admin/imports/intake-programs` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?`, `dryRun?` | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/intake-program-import-contract.md` |
+| `POST` | `/api/v1/admin/imports/classes` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?`, `dryRun?`, `allowHierarchyChange?` (`boolean`, mặc định `false`) | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/class-import-contract.md` |
+| `GET` | `/api/v1/admin/imports/{departments\|specializations\|intake-programs\|classes}/template` | `SYSTEM_ADMIN` | Query: `format=csv\|xlsx` (mặc định `csv`) | File stream (`text/csv;charset=UTF-8` có BOM / `.xlsx` cột mã định dạng Text) | Trả `400 VALIDATION_FAILED` nếu `format` ngoài `csv\|xlsx`. |
 | `POST` | `/api/v1/admin/imports/students` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?` (`UPSERT` \| `CREATE_ONLY` \| `SKIP_EXISTING`), `dryRun?` (`boolean`, mặc định `false`), `allowClassTransfer?` (`boolean`, mặc định `false`) | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/student-import-contract.md` |
 | `GET` | `/api/v1/admin/imports/students/template` | `SYSTEM_ADMIN` | Query: `format=csv\|xlsx` (mặc định `csv`) | File stream (`text/csv;charset=UTF-8` có BOM / `.xlsx` cột mã định dạng Text) | Trả `400 VALIDATION_FAILED` nếu `format` ngoài `csv\|xlsx`. CORS chỉ expose `X-Request-Id`/`X-Trace-Id` (không expose `Content-Disposition`) nên FE đặt tên tệp `qnu-students-template.{csv\|xlsx}`. |
 | `GET` | `/api/v1/events/{id}/export` | `EVENT_OWNER` / `SYSTEM_ADMIN` | Query: `format=csv\|xlsx` | File stream (`UTF-8 BOM` / `.xlsx`) | Chống Formula Injection (`'=`, `'+`, `'-`, `'@`), **không** xuất URL ảnh Evidence (`QE-63`). |
 | `GET` | `/api/v1/admin/audit-logs` | `SYSTEM_ADMIN` | Query: `actorId?`, `action?`, `targetType?`, `from?`, `to?`, `page`, `size` | `200 Page<AuditLogDto>` | Phân trang & lọc đa tiêu chí (`QE-23`). |
 
-### `ImportReport` & Mã lỗi Cấp Tệp (`QE-62`)
+### `ImportReport` & Mã lỗi Cấp Tệp (`QE-104`, `QE-62`)
 
 ```typescript
 interface ImportReport {

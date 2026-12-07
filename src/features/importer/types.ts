@@ -1,3 +1,5 @@
+export type CatalogEntityKey = 'departments' | 'specializations' | 'intake-programs' | 'classes';
+
 export type ImportEntityType =
   | 'DEPARTMENT'
   | 'SPECIALIZATION'
@@ -54,8 +56,28 @@ export interface ImportReport {
   warnings: ImportRowWarning[];
 }
 
+export interface CatalogImportOptions {
+  importMode?: ImportMode;
+  dryRun?: boolean;
+  allowHierarchyChange?: boolean;
+}
+
 export interface StudentImportOptions {
   importMode?: ImportMode;
   dryRun?: boolean;
   allowClassTransfer?: boolean;
+}
+
+export interface CatalogStepConfig {
+  key: CatalogEntityKey;
+  stepNumber: number;
+  title: string;
+  shortLabel: string;
+  entityType: ImportEntityType;
+  description: string;
+  supportsHierarchyChange: boolean;
+  hierarchyChangeLabel?: string;
+  hierarchyChangeWarning?: string;
+  templateBaseName: string;
+  requiredColumnsHint: string;
 }

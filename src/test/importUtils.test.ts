@@ -3,6 +3,7 @@ import { ApiErrorException } from '../api/client';
 import {
   ALLOWED_IMPORT_EXTENSIONS,
   buildErrorExportFileName,
+  CATALOG_STEPS,
   countClassTransferBlockedErrors,
   describeImportApiError,
   downloadImportIssuesCsv,
@@ -11,6 +12,7 @@ import {
   extractImportErrorCode,
   formatFileSize,
   IMPORT_MODE_OPTIONS,
+  INVALIDATE_CLASSES_STEPS,
   MAX_IMPORT_FILE_BYTES,
   neutralizeCsvFormula,
   STUDENT_TEMPLATE_BASE_NAME,
@@ -25,7 +27,7 @@ function createSizedFile(name: string, sizeBytes: number, type = 'text/csv'): Fi
   return file;
 }
 
-describe('importer constants', () => {
+describe('importer constants & catalog steps', () => {
   it('exposes expected limits, template base name, and import mode options', () => {
     expect(MAX_IMPORT_FILE_BYTES).toBe(10 * 1024 * 1024);
     expect(ALLOWED_IMPORT_EXTENSIONS).toEqual(['.csv', '.xlsx']);
@@ -36,12 +38,29 @@ describe('importer constants', () => {
       'SKIP_EXISTING',
     ]);
   });
+
+  it('defines 4 sequential catalog steps with hierarchy support only on specializations and classes', () => {
+    expect(CATALOG_STEPS.map((step) => step.key)).toEqual([
+      'departments',
+      'specializations',
+      'intake-programs',
+      'classes',
+    ]);
+    expect(CATALOG_STEPS.map((step) => step.stepNumber)).toEqual([1, 2, 3, 4]);
+    expect(CATALOG_STEPS.filter((step) => step.supportsHierarchyChange).map((step) => step.key)).toEqual([
+      'specializations',
+      'classes',
+    ]);
+    expect(Array.from(INVALIDATE_CLASSES_STEPS)).toEqual(['departments', 'classes']);
+  });
 });
 
 describe('validateImportFile', () => {
   it('accepts .csv and .xlsx files (case-insensitive) from 1 byte up to 10 MB inclusive', () => {
     expect(validateImportFile(createSizedFile('sv_k46.csv', 1, 'text/csv'))).toBeNull();
+    expect(validateImportFile(createSizedFile('khoa.csv', 128, 'text/csv'))).toBeNull();
     expect(validateImportFile(createSizedFile('STUDENTS.XLSX', MAX_IMPORT_FILE_BYTES, ''))).toBeNull();
+    expect(validateImportFile(createSizedFile('NGANH.XLSX', MAX_IMPORT_FILE_BYTES, ''))).toBeNull();
   });
 
   it('rejects missing, empty, oversized, and unsupported files', () => {
@@ -105,6 +124,16 @@ describe('extractImportErrorCode & describeImportApiError', () => {
         })
       )
     ).toBe('Tệp thiếu cột bắt buộc: StudentID, StudentName.');
+
+    expect(
+      describeImportApiError(
+        new ApiErrorException(400, {
+          code: 'FILE_MISSING_REQUIRED_COLUMNS',
+          message: 'Missing columns',
+          details: { missingColumns: ['DepartmentCode', 'DepartmentName'] },
+        })
+      )
+    ).toBe('Tệp thiếu cột bắt buộc: DepartmentCode, DepartmentName.');
 
     expect(
       describeImportApiError(
@@ -214,9 +243,10 @@ describe('neutralizeCsvFormula, escapeCsvCell & exportErrorsToCsv', () => {
     expect(neutralizeCsvFormula('  -1+1')).toBe("'  -1+1");
     expect(neutralizeCsvFormula('  @SUM(A1)')).toBe("'  @SUM(A1)");
 
-    // Leading zeros and normal values remain untouched
+    // Leading zeros and bracketed catalog prefixes remain untouched
     expect(neutralizeCsvFormula('0151050001')).toBe('0151050001');
     expect(neutralizeCsvFormula('052205002025')).toBe('052205002025');
+    expect(neutralizeCsvFormula('[105] Khoa CNTT')).toBe('[105] Khoa CNTT');
     expect(neutralizeCsvFormula(null)).toBe('');
     expect(neutralizeCsvFormula(undefined)).toBe('');
   });
@@ -264,13 +294,21 @@ describe('neutralizeCsvFormula, escapeCsvCell & exportErrorsToCsv', () => {
         value: '052205002025',
         message: 'Chưa có chương trình đào tạo',
       },
+      {
+        rowNumber: 13,
+        identifier: '121',
+        field: 'ClassStudentName',
+        warningCode: 'WARN_CLASS_NAME_SPELLING_DIFF',
+        value: 'Kỹ thuật cơ khi động lực K48',
+        message: 'Sai khác dấu tiếng Việt so với tên ngành',
+      },
     ];
 
     const csv = exportErrorsToCsv(errors, warnings);
     expect(csv.startsWith('\uFEFF')).toBe(true);
 
     const lines = csv.slice(1).split('\r\n');
-    expect(lines).toHaveLength(5);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe('Loại,Dòng,Định danh,Trường,Mã,Giá trị,Thông báo');
     expect(lines[1]).toBe(
       `ERROR,3,0151050001,StudentName,ROW_FORMULA_INJECTION_DETECTED,'=CMD|' /C calc'!A0,"Chứa ký tự ""công thức"", không an toàn"`
@@ -281,6 +319,9 @@ describe('neutralizeCsvFormula, escapeCsvCell & exportErrorsToCsv', () => {
     );
     expect(lines[4]).toBe(
       'WARNING,12,4951010001,IntakeProgramId,WARN_MISSING_INTAKE_PROGRAM,052205002025,Chưa có chương trình đào tạo'
+    );
+    expect(lines[5]).toBe(
+      'WARNING,13,121,ClassStudentName,WARN_CLASS_NAME_SPELLING_DIFF,Kỹ thuật cơ khi động lực K48,Sai khác dấu tiếng Việt so với tên ngành'
     );
   });
 });

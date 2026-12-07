@@ -1,5 +1,7 @@
 import { ApiErrorException, type ApiError } from '../../api/client';
 import type {
+  CatalogEntityKey,
+  CatalogStepConfig,
   ImportMode,
   ImportReport,
   ImportRowError,
@@ -13,6 +15,66 @@ export const STUDENT_TEMPLATE_BASE_NAME = 'qnu-students-template';
 const FORMULA_TRIGGER_REGEX = /^[=+\-@\t\r]/;
 const CLASS_TRANSFER_ERROR_CODE = 'ROW_CLASS_CHANGE_REQUIRES_CONFIRMATION';
 
+export const CATALOG_STEPS: readonly CatalogStepConfig[] = [
+  {
+    key: 'departments',
+    stepNumber: 1,
+    title: 'Bước 1: Khoa / Đơn vị',
+    shortLabel: '1. Khoa',
+    entityType: 'DEPARTMENT',
+    description:
+      'Nhập danh mục Khoa/Đơn vị (hỗ trợ quan hệ cha-con 2 lượt trong cùng tệp và tự động chuẩn hóa tiền tố [mã]).',
+    supportsHierarchyChange: false,
+    templateBaseName: 'qnu-departments-template',
+    requiredColumnsHint: 'Bắt buộc: DepartmentCode, DepartmentName. Tùy chọn: DepartmentId, Parent, ParentID.',
+  },
+  {
+    key: 'specializations',
+    stepNumber: 2,
+    title: 'Bước 2: Ngành / Chuyên ngành',
+    shortLabel: '2. Ngành',
+    entityType: 'SPECIALIZATION',
+    description:
+      'Nhập danh mục Ngành/Chuyên ngành gắn với Khoa (hỗ trợ 19 cột gốc hoặc mẫu rút gọn và phân cấp ngành cha-con).',
+    supportsHierarchyChange: true,
+    hierarchyChangeLabel: 'Cho phép điều chỉnh Khoa quản lý của Ngành đang có dữ liệu phụ thuộc',
+    hierarchyChangeWarning:
+      'Cảnh báo: Thay đổi Khoa quản lý của Ngành đã có Lớp hoặc Sinh viên sẽ ghi nhận nhật ký kiểm tra (ORG_HIERARCHY_CHANGE).',
+    templateBaseName: 'qnu-specializations-template',
+    requiredColumnsHint:
+      'Bắt buộc: SpecializationCode, SpecializationName và DepartmentCode hoặc DepartmentId.',
+  },
+  {
+    key: 'intake-programs',
+    stepNumber: 3,
+    title: 'Bước 3: Khóa / CTĐT',
+    shortLabel: '3. Khóa / CTĐT',
+    entityType: 'INTAKE_PROGRAM',
+    description:
+      'Nhập Khóa học & Chương trình đào tạo liên kết giữa Ngành và Khoa (tự tính StartYear = 1977 + IntakeNo nếu để trống).',
+    supportsHierarchyChange: false,
+    templateBaseName: 'qnu-intake-programs-template',
+    requiredColumnsHint:
+      'Bắt buộc: IntakeProgramCode, IntakeProgramName, IntakeNo, SpecializationCode, DepartmentCode.',
+  },
+  {
+    key: 'classes',
+    stepNumber: 4,
+    title: 'Bước 4: Lớp sinh hoạt',
+    shortLabel: '4. Lớp',
+    entityType: 'CLASS',
+    description:
+      'Nhập danh mục Lớp sinh hoạt vào org_class (tự sinh ClassCode chuẩn nếu để trống, bảo toàn ClassId cho bước nhập Sinh viên).',
+    supportsHierarchyChange: true,
+    hierarchyChangeLabel: 'Cho phép điều chỉnh Khoa / Ngành của Lớp đã có sinh viên hoặc sự kiện',
+    hierarchyChangeWarning:
+      'Cảnh báo: Đổi Khoa hoặc Ngành của Lớp đang có Sinh viên hoặc Event Audience sẽ ảnh hưởng phạm vi phân quyền và ghi nhật ký kiểm tra.',
+    templateBaseName: 'qnu-classes-template',
+    requiredColumnsHint:
+      'Bắt buộc: ClassStudentName, SpecializationCode, IntakeNo và DepartmentCode hoặc FacultyName.',
+  },
+] as const;
+
 export const IMPORT_MODE_OPTIONS: ReadonlyArray<{
   value: ImportMode;
   label: string;
@@ -21,19 +83,21 @@ export const IMPORT_MODE_OPTIONS: ReadonlyArray<{
   {
     value: 'UPSERT',
     label: 'Cập nhật & thêm mới (UPSERT)',
-    description: 'Thêm sinh viên mới và cập nhật hồ sơ đã tồn tại nếu có thay đổi.',
+    description: 'Thêm bản ghi mới và cập nhật bản ghi đã tồn tại nếu có thay đổi.',
   },
   {
     value: 'CREATE_ONLY',
     label: 'Chỉ thêm mới (CREATE_ONLY)',
-    description: 'Báo lỗi các dòng sinh viên đã tồn tại trong hệ thống, chỉ thêm bản ghi mới.',
+    description: 'Báo lỗi các dòng đã tồn tại trong hệ thống, chỉ chèn bản ghi mới.',
   },
   {
     value: 'SKIP_EXISTING',
     label: 'Bỏ qua đã tồn tại (SKIP_EXISTING)',
-    description: 'Giữ nguyên hồ sơ đã có trong hệ thống và chỉ thêm sinh viên chưa tồn tại.',
+    description: 'Giữ nguyên bản ghi đã có trong hệ thống và chỉ thêm bản ghi chưa tồn tại.',
   },
 ];
+
+export const INVALIDATE_CLASSES_STEPS = new Set<CatalogEntityKey>(['departments', 'classes']);
 
 /**
  * Validates file extension (.csv / .xlsx), non-empty size, and <= 10 MB limit on the client.

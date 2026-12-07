@@ -227,8 +227,13 @@ test.describe('UC025 / QE-62 Student Import Flow', () => {
 
     await expect(page).toHaveURL(/\/admin\/imports$/);
     await expect(page.getByRole('heading', { name: 'Nhập dữ liệu hệ thống' })).toBeVisible();
+    await expect(page.locator('#importer-tab-catalogs')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#importer-tab-students')).toHaveAttribute('aria-selected', 'false');
+    await expect(page.getByRole('heading', { name: 'Bước 1: Khoa / Đơn vị' })).toBeVisible();
+
+    await page.locator('#importer-tab-students').click();
+    await expect(page).toHaveURL(/\/admin\/imports\?tab=students$/);
     await expect(page.locator('#importer-tab-students')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#importer-tab-catalogs')).toHaveAttribute('aria-selected', 'false');
     await expect(page.getByRole('heading', { name: 'Nhập hồ sơ Sinh viên QNU' })).toBeVisible();
   });
 
@@ -261,7 +266,7 @@ test.describe('UC025 / QE-62 Student Import Flow', () => {
       });
     });
 
-    await page.goto('/admin/imports');
+    await page.goto('/admin/imports?tab=students');
 
     const csvDownloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Tải mẫu CSV' }).click();
@@ -313,7 +318,7 @@ test.describe('UC025 / QE-62 Student Import Flow', () => {
       });
     });
 
-    await page.goto('/admin/imports');
+    await page.goto('/admin/imports?tab=students');
 
     // Select mixed sample CSV
     await page.getByTestId('student-file-input').setInputFiles({
@@ -503,7 +508,7 @@ test.describe('UC025 / QE-62 Student Import Flow', () => {
       });
     });
 
-    await page.goto('/admin/imports');
+    await page.goto('/admin/imports?tab=students');
 
     await page.getByTestId('student-file-input').setInputFiles({
       name: 'transfer-students.csv',
@@ -597,7 +602,7 @@ test.describe('UC025 / QE-62 Student Import Flow', () => {
       });
     });
 
-    await page.goto('/admin/imports');
+    await page.goto('/admin/imports?tab=students');
 
     await expect(page.getByRole('heading', { name: 'Nhập dữ liệu hệ thống' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tải mẫu CSV' })).toBeVisible();
