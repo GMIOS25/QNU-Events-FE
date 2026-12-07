@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { Layout } from './Layout';
-import { RequireRole } from '../features/auth/AuthContext';
+import { RequireRole, useAuth } from '../features/auth/AuthContext';
+import { defaultHomeRoute } from '../features/auth/roleHome';
 import { LoginPage } from '../features/auth/LoginPage';
 import { UnauthorizedPage } from '../features/auth/UnauthorizedPage';
 import { EventsPage } from '../features/events/EventsPage';
@@ -12,6 +13,11 @@ import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
+
+const RoleHomeRedirect = () => {
+  const { user } = useAuth();
+  return <Navigate to={defaultHomeRoute(user?.roles)} replace />;
+};
 
 export const router = createBrowserRouter([
   {
@@ -28,11 +34,15 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <Navigate to="/events" replace />,
+        element: <RoleHomeRedirect />,
       },
       {
         path: 'events',
-        element: <EventsPage />,
+        element: (
+          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+            <EventsPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'events/new',
@@ -44,7 +54,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'events/:id',
-        element: <EventDetailPage />,
+        element: (
+          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+            <EventDetailPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'events/:id/edit',

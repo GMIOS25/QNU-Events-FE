@@ -53,7 +53,7 @@ Mọi phản hồi lỗi (HTTP status ≥ 400) đều trả về cấu trúc Api
 | `POST` | `/api/v1/auth/login` | Public | `{loginId, password}` | 200 `{accessToken, expiresAt, user:{id,loginId,fullName,studentCode,roles,classId}}` | TTL 8 giờ |
 | `POST` | `/api/v1/auth/logout` | Authenticated | — | 204 No Content | Thu hồi phiên làm việc tức thì |
 | `GET` | `/api/v1/auth/me` | Authenticated | — | 200 `{id, loginId, fullName, studentCode, roles, classId}` | Lấy thông tin người dùng từ JWT |
-| `GET` | `/api/v1/classes` | EVENT_OWNER | — | 200 `[{id, code, name, facultyName}]` | Lấy danh sách lớp để chọn audience |
+| `GET` | `/api/v1/classes` | EVENT_OWNER, SYSTEM_ADMIN | — | 200 `[{id, code, name, facultyName}]` | Lấy danh sách lớp để chọn audience; từ Sprint 2 (`QE-103`) `SYSTEM_ADMIN` cũng gọi được để nạp dropdown lớp ở màn phân công BCS/CVHT |
 | `POST` | `/api/v1/events` | EVENT_OWNER | `EventUpsert` | 201 `EventDetail` (status: `DRAFT`) | Tạo sự kiện nháp |
 | `PUT` | `/api/v1/events/{id}` | EVENT_OWNER | `EventUpsert + version` | 200 `EventDetail` | Chỉ sửa khi `DRAFT`; lệch version → 409 |
 | `GET` | `/api/v1/events/{id}/preview` | EVENT_OWNER | — | 200 `{event: EventDetail, previewVersion: number}` | Chỉ cho phép khi `DRAFT` (khác `DRAFT` → `409 VERSION_CONFLICT`); đánh dấu `previewed_version = version` |
@@ -65,7 +65,7 @@ Mọi phản hồi lỗi (HTTP status ≥ 400) đều trả về cấu trúc Api
 | `GET` | `/api/v1/events/{id}/qr` | EVENT_OWNER | — | 200 `{token, epoch, validUntil, rotationSeconds, serverTime}` | Tạo mã QR động HMAC theo epoch |
 | `POST` | `/api/v1/events/{id}/attendance/qr` | STUDENT | `{token}` + Header: `Idempotency-Key` (bắt buộc) | 200 `{status: "ACCEPTED", acceptedAt}` | Điểm danh QR động, tối đa 3 lần thử |
 | `GET` | `/api/v1/events/{id}/attendance/me` | STUDENT | — | 200 `{status, acceptedAt, attemptCount, maxAttempts, remainingAttempts, canRetry}` | Khôi phục trạng thái điểm danh & đếm lượt thử từ server khi tải lại trang (BUG-09 / QE-98) |
-| `GET` | `/api/v1/me/history` | STUDENT | Query params: `academicYear`, `semester`, `attendanceStatus`, `upcoming`, `activityType`, `page`, `size`, `sort` | 200 `Page<HistoryItem>` | Lịch sử tham gia có hỗ trợ phân trang và bộ lọc nâng cao |
+| `GET` | `/api/v1/me/history` | STUDENT | Query params: `academicYear`, `semester`, `attendanceStatus`, `upcoming`, `activityType`, `page`, `size`, `sort` | 200 `Page<HistoryItem>` | Lịch sử tham gia có hỗ trợ phân trang và bộ lọc nâng cao. Mỗi sự kiện tối đa 1 item (registration mới nhất). `attendanceStatus` lọc khớp đúng giá trị hiển thị: `ACCEPTED` \| `PENDING` \| `REJECTED` \| `NOT_CHECKED_IN` (= chưa có bản ghi điểm danh nào; QE-58). `academicYear`/`semester` tính biên theo giờ `Asia/Ho_Chi_Minh` (QE-58). |
 
 ---
 
@@ -148,12 +148,33 @@ interface HistoryItem {
   registrationStatus: "REGISTERED" | "WAITING_LIST" | "CANCELLED" | "NO_SHOW";
   registeredAt: string;
   // Sprint 1 trả NOT_CHECKED_IN | ACCEPTED; Sprint 2 (QE-58) mở rộng thêm PENDING | REJECTED.
+  // Ưu tiên bản ghi ACCEPTED; nếu chưa có thì lấy bản ghi PENDING/REJECTED mới nhất.
+  // NOT_CHECKED_IN = chưa có bản ghi điểm danh nào.
   attendanceStatus: "NOT_CHECKED_IN" | "PENDING" | "ACCEPTED" | "REJECTED";
-  attendanceAt?: string;
+  attendanceAt?: string;          // Theo cùng bản ghi điểm danh ở trên
+  // Sprint 2 (QE-58/QE-156): id bản ghi điểm danh gắn với minh chứng mới nhất (attendance_evidences.attendance_id);
+  // không có minh chứng thì là bản ghi điểm danh ở trên; vắng mặt khi NOT_CHECKED_IN.
+  // FE gửi giá trị này làm attendanceId khi nộp khiếu nại EVIDENCE_REJECTED (sprint2-contract §6).
+  attendanceId?: string;
   // Khớp CHECK constraint của bảng attendances (V1).
   method: "DYNAMIC_QR" | "GPS" | "EVIDENCE" | "OFFLINE_QR" | "OFFLINE_GPS" | "PROXY_EVIDENCE";
   activityType: string;
   activityPoints: number;
+
+  // ---- Sprint 2 (QE-58): trạng thái minh chứng & khiếu nại ----
+  // Các trường dưới đây là TÙY CHỌN: không xuất hiện trong JSON khi không có dữ liệu.
+  // Trạng thái minh chứng mới nhất của SV cho sự kiện (attendance_evidences):
+  // PENDING = reviewed_at IS NULL; REJECTED = có rejection_reason; ACCEPTED = đã duyệt, không có lý do từ chối.
+  // Bỏ qua minh chứng bị hệ thống ghi đè khi QR/GPS hợp lệ (rejection_reason = 'SUPERSEDED_BY_ACCEPTED').
+  evidenceStatus?: "PENDING" | "ACCEPTED" | "REJECTED";
+  // Sprint 2 (QE-24/QE-162): id của chính minh chứng ở evidenceStatus; có mặt khi và chỉ khi có evidenceStatus,
+  // kể cả sự kiện/đăng ký đã CANCELLED. FE xem ảnh qua GET /api/v1/review/evidences/{evidenceId}/file
+  // (sprint2-contract §5); file đã dọn theo thời hạn lưu trữ thì endpoint đó trả 404.
+  evidenceId?: string;
+  evidenceRejectionReason?: string; // Lý do BCS từ chối; chỉ có khi evidenceStatus = "REJECTED"
+  // Đơn khiếu nại mới nhất (ưu tiên Vòng 2 nếu đã phúc khảo); khớp CHECK constraint ck_appeals_status (V2).
+  appealStatus?: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED";
+  appealRound?: 1 | 2;
 }
 ```
 

@@ -100,12 +100,9 @@ function isLoginEndpoint(targetUrl: string): boolean {
   return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
 }
 
-function isRefreshExcludedEndpoint(targetUrl: string): boolean {
+function isLogoutEndpoint(targetUrl: string): boolean {
   const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
   return (
-    isLoginEndpoint(targetUrl) ||
-    pathOnly === '/api/v1/auth/refresh' ||
-    pathOnly.endsWith('/auth/refresh') ||
     pathOnly === '/api/v1/auth/logout' ||
     pathOnly.endsWith('/auth/logout') ||
     pathOnly === '/api/v1/auth/logout-all' ||
@@ -113,7 +110,19 @@ function isRefreshExcludedEndpoint(targetUrl: string): boolean {
   );
 }
 
-export async function refreshAuthSession(): Promise<LoginResponse | null> {
+function isRefreshExcludedEndpoint(targetUrl: string): boolean {
+  const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
+  return (
+    isLoginEndpoint(targetUrl) ||
+    isLogoutEndpoint(targetUrl) ||
+    pathOnly === '/api/v1/auth/refresh' ||
+    pathOnly.endsWith('/auth/refresh')
+  );
+}
+
+export async function refreshAuthSession(
+  options: { notifyListener?: boolean } = {}
+): Promise<LoginResponse | null> {
   if (inflightRefreshPromise) {
     return inflightRefreshPromise;
   }
@@ -122,6 +131,8 @@ export async function refreshAuthSession(): Promise<LoginResponse | null> {
   if (!xsrfToken) {
     return null;
   }
+
+  const shouldNotify = options.notifyListener !== false;
 
   inflightRefreshPromise = (async () => {
     try {
@@ -138,7 +149,9 @@ export async function refreshAuthSession(): Promise<LoginResponse | null> {
       }
       const data = (await response.json()) as LoginResponse;
       if (data?.accessToken) {
-        onTokenRefreshedHandler?.(data);
+        if (shouldNotify) {
+          onTokenRefreshedHandler?.(data);
+        }
         return data;
       }
       return null;
@@ -223,7 +236,7 @@ export async function apiClient<T>(
       }
     }
 
-    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url)) {
+    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url) && !isLogoutEndpoint(url)) {
       onUnauthorizedHandler(errorData?.code);
     }
 
@@ -302,7 +315,7 @@ export async function apiClientBlob(
       }
     }
 
-    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url)) {
+    if (response.status === 401 && onUnauthorizedHandler && !isLoginEndpoint(url) && !isLogoutEndpoint(url)) {
       onUnauthorizedHandler(errorData?.code);
     }
 

@@ -105,9 +105,13 @@ export const AppealDecisionPanel: React.FC<AppealDecisionPanelProps> = ({ role, 
             <p className="text-sm text-slate-600">
               {studentName}
               {current.student?.studentCode ? ` (${current.student.studentCode})` : ''} ·{' '}
-              <Link to={`/events/${current.eventId}`} className="text-blue-600 hover:underline">
-                {current.eventTitle}
-              </Link>
+              {role === 'EVENT_OWNER' ? (
+                <Link to={`/events/${current.eventId}`} className="text-blue-600 hover:underline">
+                  {current.eventTitle}
+                </Link>
+              ) : (
+                <span className="font-medium text-slate-800">{current.eventTitle}</span>
+              )}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Đóng" className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer">

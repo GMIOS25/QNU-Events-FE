@@ -56,6 +56,8 @@ describe('Layout navigation', () => {
     expect(importLink).toHaveAttribute('href', '/admin/imports');
     expect(importLink.className).toContain('bg-[#E5F4FC]');
     expect(screen.getByText('Không gian quản trị hệ thống')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /QNU Events/i })).toHaveAttribute('href', '/admin/assignments');
   });
 
   it('hides the assignment and import links from students', () => {
@@ -106,5 +108,6 @@ describe('Layout navigation', () => {
     const hrefs = Array.from(mobileNav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
     expect(hrefs).toContain('/advisor/appeals');
     expect(hrefs).not.toContain('/owner/appeals');
+    expect(screen.getByRole('link', { name: /QNU Events/i })).toHaveAttribute('href', '/advisor/appeals');
   });
 });

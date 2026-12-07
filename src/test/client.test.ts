@@ -3,6 +3,8 @@ import {
   apiClient,
   apiClientBlob,
   ApiErrorException,
+  refreshAuthSession,
+  setOnTokenRefreshedHandler,
   setOnUnauthorizedHandler,
   setTokenProvider,
 } from '../api/client';
@@ -257,5 +259,45 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
       apiError: { code: 'NOT_FOUND' },
     });
     expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('does NOT invoke onUnauthorizedHandler when logout or logout-all returns 401 (P1-1)', async () => {
+    const onUnauthorized = vi.fn();
+    setOnUnauthorizedHandler(onUnauthorized);
+    setTokenProvider(() => 'expired-token');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    await expect(apiClient('/api/v1/auth/logout', { method: 'POST' })).rejects.toBeInstanceOf(ApiErrorException);
+    await expect(apiClient('/api/v1/auth/logout-all', { method: 'POST' })).rejects.toBeInstanceOf(
+      ApiErrorException
+    );
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('refreshAuthSession({ notifyListener: false }) omits onTokenRefreshedHandler callback (P1-1)', async () => {
+    const onRefreshed = vi.fn();
+    setOnTokenRefreshedHandler(onRefreshed);
+    document.cookie = 'XSRF-TOKEN=silent-xsrf; path=/';
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          accessToken: 'silent-token',
+          expiresAt: '2026-12-08T00:00:00Z',
+          user: { id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const res = await refreshAuthSession({ notifyListener: false });
+    expect(res?.accessToken).toBe('silent-token');
+    expect(onRefreshed).not.toHaveBeenCalled();
   });
 });

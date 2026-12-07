@@ -269,4 +269,22 @@ describe('EventDetailPage publish flow [QE-65]', () => {
     expect(scrollArea).not.toContainElement(screen.getByRole('checkbox'));
     expect(scrollArea).not.toContainElement(confirmButton);
   });
+
+  it('renders evidence summary in preview modal for EVIDENCE attendance method [P1-3]', async () => {
+    const evidenceDraft: EventDetail = {
+      ...draftEvent,
+      attendanceMethod: 'EVIDENCE',
+    };
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValue(evidenceDraft);
+    vi.mocked(eventsApi.previewEvent).mockResolvedValue({
+      event: evidenceDraft,
+      previewVersion: PREVIEW_VERSION,
+    });
+
+    renderDraftDetailPage();
+    await openPreviewModal();
+
+    expect(screen.getByText(/Điểm danh ảnh minh chứng:/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Chu kỳ mã QR:/i)).not.toBeInTheDocument();
+  });
 });

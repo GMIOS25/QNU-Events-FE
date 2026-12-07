@@ -294,4 +294,23 @@ describe('EventFormPage edit flow [QE-65]', () => {
       )
     );
   });
+
+  it('supports selecting EVIDENCE attendance method without GPS fields [P1-3]', async () => {
+    await openHydratedEditPage();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Ảnh minh chứng/i }));
+
+    expect(screen.getByText('Mở cửa sổ điểm danh minh chứng')).toBeInTheDocument();
+    expect(screen.getByText('Đóng cửa sổ điểm danh minh chứng')).toBeInTheDocument();
+    expect(screen.queryByTestId('gps-config-section')).not.toBeInTheDocument();
+
+    clickSave();
+
+    await waitFor(() => expect(eventsApi.updateEvent).toHaveBeenCalledTimes(1));
+    const sentPayload = vi.mocked(eventsApi.updateEvent).mock.calls[0][1];
+    expect(sentPayload.attendanceMethod).toBe('EVIDENCE');
+    expect(sentPayload.gpsLat).toBeUndefined();
+    expect(sentPayload.gpsLng).toBeUndefined();
+    expect(sentPayload.allowedRadiusMeters).toBeUndefined();
+  });
 });

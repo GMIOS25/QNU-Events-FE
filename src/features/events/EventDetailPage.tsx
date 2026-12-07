@@ -350,7 +350,13 @@ export const EventDetailPage: React.FC = () => {
 
           <FactTile
             icon={<Clock className="w-4 h-4" />}
-            label={event.attendanceMethod === 'GPS' ? 'Cửa sổ điểm danh GPS' : 'Cửa sổ điểm danh QR'}
+            label={
+              event.attendanceMethod === 'GPS'
+                ? 'Cửa sổ điểm danh GPS'
+                : event.attendanceMethod === 'EVIDENCE'
+                  ? 'Cửa sổ điểm danh minh chứng'
+                  : 'Cửa sổ điểm danh QR'
+            }
           >
             {formatDateTime(event.attendanceOpenAt)} đến {formatDateTime(event.attendanceCloseAt)}
           </FactTile>
@@ -538,6 +544,10 @@ export const EventDetailPage: React.FC = () => {
                     • <strong>Điểm danh GPS:</strong> Tâm ({previewData.event.gpsLat?.toFixed(6) ?? 'Chưa cấu hình'},{' '}
                     {previewData.event.gpsLng?.toFixed(6) ?? 'Chưa cấu hình'}) — Bán kính{' '}
                     {previewData.event.allowedRadiusMeters ?? DEFAULT_GPS_RADIUS_METERS} m
+                  </p>
+                ) : previewData.event.attendanceMethod === 'EVIDENCE' ? (
+                  <p>
+                    • <strong>Điểm danh ảnh minh chứng:</strong> Sinh viên tải ảnh JPEG/PNG (&lt; 5 MB) để Ban cán sự duyệt.
                   </p>
                 ) : (
                   <p>• <strong>Chu kỳ mã QR:</strong> Xoay vòng mỗi {previewData.event.qrRotationSeconds}s</p>

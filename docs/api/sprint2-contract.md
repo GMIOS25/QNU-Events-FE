@@ -12,6 +12,7 @@
 |---|---|---|---|---|---|
 | `POST` | `/api/v1/auth/login` | Public | `{ loginId, password, rememberMe?: boolean }` | `200 { accessToken, expiresAt, user }` (+ Cookie `HttpOnly; Secure; SameSite=Lax` `qnu_refresh` nếu `rememberMe=true`, `mustChangePassword` nếu bật) | `401 INVALID_CREDENTIALS` *(luôn BCrypt trước kiểm tra `LOCKED`)*, `403 FORBIDDEN` *(tạm khóa 15p sau 5 lần sai hoặc khóa quản trị)* |
 | `POST` | `/api/v1/auth/refresh` | Cookie + CSRF | Cookie `qnu_refresh` + Header `X-XSRF-TOKEN` | `200 { accessToken, expiresAt, user }` *(xoay Refresh Token mới)* | `401 SESSION_EXPIRED`, `401 SESSION_REVOKED`, `403 FORBIDDEN` |
+| `POST` | `/api/v1/auth/logout-all` | Authenticated | — | `204 No Content` *(tăng `auth_version`, thu hồi toàn bộ `refresh_tokens` của user và xóa cookie `qnu_refresh` / `XSRF-TOKEN`)* | `401 UNAUTHENTICATED` |
 | `POST` | `/api/v1/auth/google` | Public | `{ idToken, rememberMe?: boolean }` | `200 { accessToken, expiresAt, user }` | `403 OAUTH_DOMAIN_NOT_ALLOWED`, `403 OAUTH_ACCOUNT_NOT_PROVISIONED`, `403 OAUTH_IDENTITY_MISMATCH` |
 | `POST` | `/api/v1/auth/change-password` | Authenticated | `{ currentPassword, newPassword }` | `204 No Content` *(xóa `mustChangePassword`, nâng `auth_version`)* | `400 VALIDATION_FAILED`, `401 INVALID_CREDENTIALS` |
 | `POST` | `/api/v1/auth/forgot-password` | Public | `{ email }` | `202 Accepted` *(trả trung lập chống enumeration)* | — |
@@ -112,13 +113,45 @@ interface NotificationPageResponse {
 | Method | Endpoint | Quyền hạn | Request / Header | Response | Mã lỗi & Lưu ý |
 |---|---|---|---|---|---|
 | `POST` | `/api/v1/events/{id}/attendance/gps` | `STUDENT` | `{ latitude: number, longitude: number, accuracyMeters: number }` + `Idempotency-Key` | `200 { status: "ACCEPTED", acceptedAt }` | **Không** gửi `isMocked`. Chưa cấu hình tọa độ → `409 GPS_NOT_CONFIGURED` (`counted=false`). Ngoài bán kính → `422 GPS_OUT_OF_RANGE` (`counted=true`, tính chung 3 lượt với QR). `accuracyMeters > 100.0` → ghi `suspicious_flag=true` (ẩn với SV). |
-| `POST` | `/api/v1/events/{id}/attendance/evidence` | `STUDENT` | `multipart/form-data`: `file` (JPEG/PNG magic bytes `< 5MB`), `note?` + `Idempotency-Key` | `201/200 { attendanceId, evidenceId, status: "PENDING" }` | Cho phép trong `[attendanceOpenAt, COALESCE(evidenceDeadline, attendanceCloseAt + 24h)]`. Lỗi file trả `422 INVALID_EVIDENCE_FILE` (`counted=false`, không trừ 3 lượt tự động). |
-| `POST` | `/api/v1/events/{id}/attendance/proxy` | `STUDENT` | `multipart/form-data`: `targetStudentId` (hoặc `studentCode`), `file`, `reason?` + `Idempotency-Key` | `201/200 { attendanceId, evidenceId, status: "PENDING", isProxy: true }` | Bắt buộc `submittedBy != targetStudentId`; luôn tạo trạng thái `PENDING` chờ BCS duyệt. |
+| `POST` | `/api/v1/events/{id}/attendance/evidence` | `STUDENT` | `multipart/form-data`: `file` (JPEG/PNG magic bytes `< 5MB`) + `Idempotency-Key` | `201/200 { attendanceId, evidenceId, status: "PENDING" }` | Cho phép trong `[attendanceOpenAt, COALESCE(evidenceDeadline, attendanceCloseAt + 24h)]`. Lỗi file trả `422 INVALID_EVIDENCE_FILE` (`counted=false`, không trừ 3 lượt tự động). |
+| `POST` | `/api/v1/events/{id}/attendance/proxy` | `STUDENT` | `multipart/form-data`: `targetStudentId` (hoặc `studentCode`), `file` + `Idempotency-Key` *(không hỗ trợ `reason` ở `V2`; gửi `reason` không rỗng trả `400 VALIDATION_FAILED`)* | `201/200 { attendanceId, evidenceId, status: "PENDING", isProxy: true }` | Bắt buộc người nộp `REGISTERED` trước khi tra MSSV; `submittedBy != targetStudentId`; mục tiêu không tồn tại / ngoài phạm vi `REGISTERED` sự kiện trả thống nhất `404 NOT_FOUND`; luôn tạo trạng thái `PENDING` chờ BCS duyệt. |
 | `GET` | `/api/v1/review/evidences` | `CLASS_REPRESENTATIVE` | Query: `eventId?`, `status?`, `page`, `size` | `200 Page<EvidenceReviewItem>` | Lọc theo `bcs_class_assignment WHERE revoked_at IS NULL`. |
-| `GET` | `/api/v1/review/evidences/{id}/file` | `CLASS_REPRESENTATIVE` / `CVHT` / `EVENT_OWNER` / `STUDENT` *(chính chủ)* | — | `200` stream ảnh gốc + `Cache-Control: private, no-store` | Không bao giờ trả public filesystem path hay URL công khai (`403`/`404` nếu ngoài phạm vi). |
+| `GET` | `/api/v1/review/evidences/{id}/file` | `CLASS_REPRESENTATIVE` / `CVHT` / `EVENT_OWNER` / `STUDENT` *(chính chủ)* | — | `200` stream ảnh gốc (`image/jpeg`/`image/png`, `Content-Disposition: inline`) + `Cache-Control: private, no-store` | Không bao giờ trả public filesystem path hay URL công khai. Phạm vi xem theo `A-EVD-01`/`A-EVD-03`; ngoài phạm vi, không tồn tại, đã xóa hoặc mất tệp → `404` (`A-EVD-02`); `SYSTEM_ADMIN` → `403`. Người xử lý xem thì ghi audit `EVIDENCE_FILE_VIEWED` (`A-EVD-04`). |
 | `POST` | `/api/v1/review/evidences/{id}/approve` | `CLASS_REPRESENTATIVE` | `{ note?: string }` | `200 EvidenceReviewItem` (`ACCEPTED`) | Khóa đồng thời; đã duyệt/từ chối trả `409 VERSION_CONFLICT`. |
-| `POST` | `/api/v1/review/evidences/{id}/reject` | `CLASS_REPRESENTATIVE` | `{ reason: string }` | `200 EvidenceReviewItem` (`REJECTED`) | `reason` bắt buộc; ghi `reviewed_at` làm mốc `T0` cho Appeal. |
+| `POST` | `/api/v1/review/evidences/{id}/reject` | `CLASS_REPRESENTATIVE` | `{ reason: string }` | `200 EvidenceReviewItem` (`REJECTED`) | `reason` bắt buộc (`1–255` ký tự); ghi `reviewed_at` làm mốc `T0` cho Appeal. |
 | `POST` | `/api/v1/events/{id}/attendance/offline-sync` | `STUDENT` | Batch item (`multipart` hoặc JSON + ref file): `{ items: [{ clientAttemptId, payloadSha256, method: "OFFLINE_QR"\|"OFFLINE_GPS"\|"EVIDENCE", capturedAt, token?, latitude?, longitude?, accuracyMeters? }] }` + `Idempotency-Key` | `200 { results: [{ clientAttemptId, outcome, attendanceStatus, reasonCode?, isOfflineLateSync }] }` | **Đường dẫn duy nhất** cho Sprint 3 Offline Sync. Quá `attendanceCloseAt + 24h` trả `422 OFFLINE_SYNC_WINDOW_EXPIRED`. Kiểm tra HMAC QR + Haversine hoàn toàn trên server. |
+
+### `EvidenceReviewItem` (`QE-43`, `A-QE43-01`)
+
+```typescript
+interface EvidenceReviewItem {
+  id: string;                        // attendance_evidences.id
+  attendanceId: string;              // attendances.id
+  eventId: string;
+  eventTitle: string;
+  studentId: string;
+  studentCode: string | null;
+  studentFullName: string;
+  classId: string | null;
+  classCode: string | null;
+  className: string | null;
+  submittedById: string;
+  submittedByStudentCode: string | null;
+  submittedByFullName: string;
+  isProxy: boolean;
+  method: "EVIDENCE" | "PROXY_EVIDENCE";
+  status: "PENDING" | "ACCEPTED" | "REJECTED";
+  mimeType: string;
+  fileSizeBytes: number;
+  submittedAt: string;
+  reviewedById: string | null;
+  reviewedByFullName: string | null;
+  reviewedAt: string | null;         // Mốc T0 cho Appeal khi REJECTED
+  rejectionReason: string | null;
+}
+```
+
+> Không bao giờ trả `storageKey`, đường dẫn filesystem, URL công khai hay email cá nhân trong `EvidenceReviewItem`. Ảnh gốc phục vụ riêng qua `GET /api/v1/review/evidences/{id}/file` (`QE-24`).
 
 ---
 
@@ -135,6 +168,8 @@ interface NotificationPageResponse {
 | `POST` | `/api/v1/advisor/appeals/{id}/decide` | `CVHT` | `{ decision: "ACCEPTED"\|"REJECTED", note: string }` | `200 AppealDto` | Trong 1 TX: nếu `ACCEPTED` → cập nhật `attendances.status = 'ACCEPTED'`, tự động gỡ `student_restrictions` sự kiện đó, ghi `audit_logs` before/after + `NOTIFY_APPEAL_DECIDED` (gửi SV & `EVENT_OWNER`). |
 | `GET` | `/api/v1/owner/appeals` | `EVENT_OWNER` | Query: `status?`, `eventId?`, `page`, `size` | `200 Page<AppealDto>` | Trả đơn thuộc sự kiện của Owner có `assigned_role = 'EVENT_OWNER'` (gồm Vòng 2 phúc khảo VÀ `NO_SHOW_WAIVER` Vòng 1). |
 | `POST` | `/api/v1/owner/appeals/{id}/decide` | `EVENT_OWNER` | `{ decision: "ACCEPTED"\|"REJECTED", note: string }` | `200 AppealDto` | Quyết định cuối; nếu `ACCEPTED` xử lý cập nhật/gỡ phạt + `audit_logs` + `NOTIFY_APPEAL_DECIDED`. |
+
+> **Quy tắc ra quyết định (`QE-60`, `A-REV-13..A-REV-17`, chờ duyệt qua PR):** `note` bắt buộc khi `REJECTED` (`1..2000` ký tự), tùy chọn khi `ACCEPTED`. `ACCEPTED` đơn chứng minh có tham gia: cập nhật `attendance_id` của đơn thành `ACCEPTED`, hoặc tạo bản ghi mới với `method = events.attendance_method` nếu đơn không có `attendance_id`; gỡ chế tài của sự kiện. `REJECTED` ở mọi vòng: bỏ tạm dừng chế tài đang bị tạm dừng bởi đơn đó và cộng khoảng đã tạm dừng (`decided_at − created_at` của đơn) vào `banned_until`. Gửi lặp đúng quyết định đã có → `200` kết quả cũ; quyết định khác khi đơn đã xử lý → `409 VERSION_CONFLICT`.
 
 ### `AppealDto` (`A-REV-07`)
 
@@ -161,6 +196,13 @@ interface AppealDto {
   escalateDeadlineAt?: string;      // min(decidedAt + 3 ngày, t0At + 30 ngày), kết thúc 23:59:59 GMT+7
   // Chỉ trả cho người xử lý (GET /advisor/appeals, GET /owner/appeals); không có email cá nhân:
   student?: { studentCode: string; fullName: string };
+  // Minh chứng mới nhất còn bản online của SV cho sự kiện (nếu đơn có attendanceId thì theo bản ghi đó;
+  // bỏ qua bản SUPERSEDED_BY_ACCEPTED). Dùng để mở GET /api/v1/review/evidences/{id}/file (A-EVD-01/03):
+  evidenceId?: string;
+  // Tóm tắt Vòng 1, chỉ có ở đơn Vòng 2 (Owner không thấy đơn Vòng 1 trong hàng chờ của mình):
+  parentReason?: string;            // Lý do SV nộp ở Vòng 1
+  parentDecisionNote?: string;      // Ghi chú CVHT khi từ chối Vòng 1
+  parentDecidedAt?: string;         // Thời điểm CVHT ra quyết định Vòng 1
 }
 ```
 
@@ -170,9 +212,9 @@ interface AppealDto {
 
 | `category` | Điều kiện (server kiểm tra) | `T0` |
 |---|---|---|
-| `EVIDENCE_REJECTED` | Có minh chứng bị BCS từ chối; `attendanceId` **bắt buộc** và phải thuộc đúng SV + sự kiện | `reviewed_at` của minh chứng |
-| `ATTENDANCE_MISSING`, `GPS_OR_QR_ERROR`, `OTHER` | Đăng ký `REGISTERED` hoặc `NO_SHOW` (job No-show chạy lúc `attendanceCloseAt + 24h`, trong cửa sổ 5 ngày); `now > attendanceCloseAt`; chưa có điểm danh `ACCEPTED` | `attendanceCloseAt` |
-| `NO_SHOW_WAIVER` | Đăng ký ở trạng thái `NO_SHOW` | `attendanceCloseAt` |
+| `EVIDENCE_REJECTED` | Có minh chứng bị BCS từ chối; `attendanceId` **bắt buộc** và phải thuộc đúng SV + sự kiện (FE lấy từ `HistoryItem.attendanceId` khi `evidenceStatus = "REJECTED"`) | `reviewed_at` của minh chứng |
+| `ATTENDANCE_MISSING`, `GPS_OR_QR_ERROR`, `OTHER` | Đăng ký `REGISTERED` hoặc `NO_SHOW` (job No-show chạy sau mốc `MAX(attendanceCloseAt + 24h, COALESCE(evidenceDeadline, attendanceCloseAt))`, có thể rơi vào trong cửa sổ 5 ngày); `now > attendanceCloseAt`; chưa có điểm danh `ACCEPTED` | `attendanceCloseAt` |
+| `NO_SHOW_WAIVER` | Đăng ký ở trạng thái `NO_SHOW` | `events.noshow_processed_at` (thời điểm job chốt `NO_SHOW`; `NULL` → `409 APPEAL_NOT_ELIGIBLE`) |
 
 `reason` bắt buộc, `10..2000` ký tự (`A-REV-09`). Sự kiện đã hủy không hiển thị với SV (`A-EVT-02`) nên trả `404 NOT_FOUND`.
 

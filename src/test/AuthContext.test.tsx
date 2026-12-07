@@ -258,4 +258,78 @@ describe('AuthProvider session cleanup & token sync', () => {
 
     expect(await screen.findByTestId('unauth-page')).toHaveTextContent('403');
   });
+
+  it('silently refreshes and revokes session on BE when logout or logoutAll runs with an expired access token (P1-1)', async () => {
+    document.cookie = 'XSRF-TOKEN=logout-xsrf-123; path=/';
+    sessionStorage.setItem('qnu_events_access_token', 'expired_jwt');
+    sessionStorage.setItem(
+      'qnu_events_user_info',
+      JSON.stringify({ id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] })
+    );
+
+    const logoutAuthHeaders: Array<{ url: string; auth: string | null }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      if (url.endsWith('/api/v1/auth/me')) {
+        return new Response(
+          JSON.stringify({ id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        return new Response(
+          JSON.stringify({
+            accessToken: 'fresh_for_logout',
+            expiresAt: '2026-12-08T01:00:00Z',
+            user: { id: 'std-1', loginId: 'sv001', fullName: 'SV 1', roles: ['STUDENT'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/v1/auth/logout') || url.endsWith('/api/v1/auth/logout-all')) {
+        const auth = headers.get('Authorization');
+        logoutAuthHeaders.push({ url, auth });
+        if (auth === 'Bearer expired_jwt') {
+          return new Response(
+            JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }),
+            { status: 401, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(null, { status: 204 });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    function Actions() {
+      const { logout, sessionNotice, user } = useAuth();
+      return (
+        <div>
+          <span data-testid="state">{user ? user.loginId : 'LOGGED_OUT'}</span>
+          <span data-testid="notice">{sessionNotice ? sessionNotice.code : 'NONE'}</span>
+          <button onClick={() => logout()}>Đăng xuất ngay</button>
+        </div>
+      );
+    }
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <Actions />
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('sv001'));
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất ngay' }));
+
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('LOGGED_OUT'));
+    expect(screen.getByTestId('notice')).toHaveTextContent('NONE');
+    expect(logoutAuthHeaders).toEqual([
+      { url: '/api/v1/auth/logout', auth: 'Bearer expired_jwt' },
+      { url: '/api/v1/auth/logout', auth: 'Bearer fresh_for_logout' },
+    ]);
+    document.cookie = 'XSRF-TOKEN=; max-age=0; path=/';
+  });
 });
