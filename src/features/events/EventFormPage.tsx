@@ -9,9 +9,11 @@ import {
   fetchActivityCategories,
 } from '../../api/events';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Field } from '../../components/Field';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import {
+  AlertTriangle,
   ArrowLeft,
   Save,
   Calendar,
@@ -19,12 +21,13 @@ import {
   Award,
   MapPin,
   LocateFixed,
+  Lock,
   QrCode,
   RotateCcw,
   ImageIcon,
 } from 'lucide-react';
 import { toLocalDateTimeInput } from '../../lib/time';
-import { type AttendanceMethod, type EventUpsert, COMMON_ACTIVITY_TYPES } from './types';
+import { type AttendanceMethod, type EventDetail, type EventUpsert, COMMON_ACTIVITY_TYPES } from './types';
 import { PoolEditor } from './PoolEditor';
 import {
   mergePoolErrors,
@@ -34,6 +37,13 @@ import {
   validatePoolDrafts,
 } from './poolUtils';
 import type { PoolDraft, PoolErrors } from './poolUtils';
+import {
+  buildLockedPayload,
+  describeEditMode,
+  describeLockedFields,
+  lockedFieldsFrom,
+  validateLockedCapacities,
+} from './publishedEdit';
 import {
   DEFAULT_GPS_RADIUS_METERS,
   MAX_GPS_RADIUS_METERS,
@@ -49,6 +59,62 @@ const INVALID_POOLS_MESSAGE =
 
 // Lỗi pool hiện ngay trong phần pool (cuối form, sát nút lưu) thay vì ở banner đầu trang.
 class InvalidPoolsError extends Error {}
+
+// Sức chứa thấp hơn số suất đã cấp: lỗi từng pool hiện dưới ô đó, lỗi tổng số chỗ hiện ở banner.
+class LockedCapacityError extends Error {
+  quotaError: string | null;
+  poolErrors: PoolErrors;
+
+  constructor(quotaError: string | null, poolErrors: PoolErrors) {
+    super(quotaError ?? 'Sức chứa pool chưa hợp lệ.');
+    this.quotaError = quotaError;
+    this.poolErrors = poolErrors;
+  }
+}
+
+const LOCKED_INPUT_CLASS = 'disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed';
+
+// Phần không được sửa bọc trong <fieldset disabled> để trình duyệt tự khóa mọi ô bên trong.
+// Legend ẩn tên nhóm để trình đọc màn hình báo cả tên phần bị khóa.
+function FormSection({
+  locked,
+  label,
+  className,
+  children,
+}: {
+  locked: boolean;
+  label: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  if (!locked) return <div className={className}>{children}</div>;
+  return (
+    <fieldset
+      disabled
+      className={`${className} min-w-0 [&_input:disabled]:bg-slate-50 [&_select:disabled]:bg-slate-50 [&_textarea:disabled]:bg-slate-50 [&_input:disabled]:text-slate-500 [&_select:disabled]:text-slate-500 [&_textarea:disabled]:text-slate-500 [&_input:disabled]:cursor-not-allowed [&_select:disabled]:cursor-not-allowed [&_textarea:disabled]:cursor-not-allowed [&_button:disabled]:cursor-not-allowed [&_label]:cursor-default`}
+    >
+      <legend className="sr-only">{label}</legend>
+      <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+        Đã khóa
+      </p>
+      {children}
+    </fieldset>
+  );
+}
+
+// Thông báo tĩnh, không phải vùng live như thông báo toast (role="status").
+function EditNotice({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      role="note"
+      className="mb-6 flex items-start gap-3 p-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-sm"
+    >
+      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+      <p>{children}</p>
+    </div>
+  );
+}
 
 // Cùng quy tắc với backend: chỉ nhận địa chỉ http/https có tên host và không chứa khoảng trắng.
 // Không dùng `new URL` vì nó chấp nhận cả "https:///banner.png" (hiểu thành host) trong khi backend từ chối.
@@ -94,6 +160,7 @@ export const EventFormPage: React.FC = () => {
   const [activityPoints, setActivityPoints] = useState('5');
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [version, setVersion] = useState<number | undefined>(undefined);
+  const [confirmRevertToDraft, setConfirmRevertToDraft] = useState(false);
   const hydratedEventKeyRef = useRef<string | null>(null);
 
   // Load Classes
@@ -182,8 +249,43 @@ export const EventFormPage: React.FC = () => {
     setVersion(existingEvent.version);
   }, [isEdit, existingEvent]);
 
+  const editMode = isEdit && existingEvent ? describeEditMode(existingEvent) : 'DRAFT';
+  const isLockedEdit = editMode === 'PUBLISHED_LOCKED';
+
+  // Sự kiện đã có đăng ký: chỉ kiểm tra bốn thứ được sửa; trường khác lấy nguyên từ dữ liệu đã tải.
+  const saveLocked = async (stored: EventDetail) => {
+    if (!title.trim() || title.trim().length < 3) {
+      throw new Error('Tiêu đề sự kiện phải từ 3 ký tự trở lên.');
+    }
+    if (title.trim().length > MAX_TITLE_LENGTH) {
+      throw new Error(`Tiêu đề sự kiện không vượt quá ${MAX_TITLE_LENGTH} ký tự.`);
+    }
+    const parsedQuota = Number(quotaTotal);
+    if (!quotaTotal.trim() || !Number.isInteger(parsedQuota) || parsedQuota < 1) {
+      throw new Error('Chỉ tiêu số lượng tham gia phải là số nguyên tối thiểu từ 1.');
+    }
+    if (pools.length > 0) {
+      const poolValidation = validatePoolDrafts(pools, parsedQuota, audienceClassCodes);
+      if (Object.keys(poolValidation.pools).length > 0 || poolValidation.totalError) {
+        throw new InvalidPoolsError();
+      }
+    }
+    const changes = { title: title.trim(), description, quotaTotal: parsedQuota, pools };
+    const capacity = validateLockedCapacities(stored, changes);
+    if (capacity.quotaError || Object.keys(capacity.poolErrors).length > 0) {
+      throw new LockedCapacityError(capacity.quotaError, capacity.poolErrors);
+    }
+    if (version === undefined) {
+      throw new Error('Chưa tải được thông tin sự kiện. Vui lòng tải lại trang rồi thử lại.');
+    }
+    return updateEvent(id!, buildLockedPayload(stored, changes, version));
+  };
+
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (isLockedEdit && existingEvent) {
+        return saveLocked(existingEvent);
+      }
       // Validate
       if (!title.trim() || title.trim().length < 3) {
         throw new Error('Tiêu đề sự kiện phải từ 3 ký tự trở lên.');
@@ -316,9 +418,16 @@ export const EventFormPage: React.FC = () => {
       navigate(`/events/${saved.id}`);
     },
     onError: (err: unknown) => {
+      // Lỗi hiện ở banner đầu trang nên phải đóng hộp thoại xác nhận, kẻo nó che mất banner.
+      setConfirmRevertToDraft(false);
       if (err instanceof InvalidPoolsError) {
         setPoolErrorsVisible(true);
         setErrorMessage(null);
+        return;
+      }
+      if (err instanceof LockedCapacityError) {
+        setServerPoolErrors(err.poolErrors);
+        setErrorMessage(err.quotaError);
         return;
       }
       const apiErr = (err as { apiError?: { code?: string; message?: string; details?: { fields?: Record<string, string> } } })?.apiError;
@@ -326,8 +435,13 @@ export const EventFormPage: React.FC = () => {
       // Luôn thay bằng bộ lỗi mới: lần gửi sau không còn lỗi pool thì dấu lỗi cũ cũng biến mất.
       setServerPoolErrors(split.pools);
       const code = apiErr?.code || (err as Error)?.message;
-      let msg = apiErr?.message || (err as Error)?.message || 'Không thể lưu sự kiện.';
-      if (
+      // Mất mạng ném TypeError với thông điệp của trình duyệt ("Failed to fetch") nên không đưa thẳng lên màn hình.
+      const ownMessage = err instanceof TypeError ? null : ((err as Error)?.message ?? null);
+      let msg = apiErr?.message || ownMessage || 'Không thể lưu sự kiện.';
+      const lockedFields = lockedFieldsFrom(err);
+      if (lockedFields) {
+        msg = `${msg} (Các trường không được sửa: ${describeLockedFields(lockedFields, pools)}.)`;
+      } else if (
         code === 'VERSION_CONFLICT' &&
         (!apiErr?.message || apiErr.message === DEFAULT_VERSION_CONFLICT_MESSAGE)
       ) {
@@ -387,6 +501,21 @@ export const EventFormPage: React.FC = () => {
     );
   }
 
+  if (editMode === 'CANCELLED') {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mb-6">
+          <Link to={`/events/${id}`}>
+            <Button variant="ghost" size="sm" icon={<ArrowLeft className="w-4 h-4" />}>
+              Quay lại chi tiết sự kiện
+            </Button>
+          </Link>
+        </div>
+        <ErrorBanner message="Sự kiện đã hủy nên không thể chỉnh sửa." />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-6">
@@ -405,6 +534,20 @@ export const EventFormPage: React.FC = () => {
           Điền đầy đủ các thông tin chi tiết để lập kế hoạch và công bố sự kiện tới sinh viên.
         </p>
 
+        {editMode === 'PUBLISHED_LOCKED' && (
+          <EditNotice>
+            Sự kiện đã có sinh viên đăng ký nên chỉ sửa được tiêu đề, mô tả, tổng số chỗ và sức chứa từng
+            pool. Các thông tin khác đã khóa.
+          </EditNotice>
+        )}
+        {editMode === 'PUBLISHED_OPEN' && (
+          <EditNotice>
+            Sự kiện đã công bố nhưng chưa có sinh viên đăng ký nên bạn sửa được mọi thông tin. Lưu thay
+            đổi sẽ đưa sự kiện về trạng thái bản nháp: sinh viên tạm thời không thấy sự kiện cho tới khi
+            bạn xem trước và công bố lại.
+          </EditNotice>
+        )}
+
         {errorMessage && (
           <div className="mb-6">
             <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} />
@@ -414,6 +557,10 @@ export const EventFormPage: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (editMode === 'PUBLISHED_OPEN') {
+              setConfirmRevertToDraft(true);
+              return;
+            }
             saveMutation.mutate();
           }}
           className="space-y-6"
@@ -451,6 +598,8 @@ export const EventFormPage: React.FC = () => {
                 placeholder="VD: Hội trường A - Trường ĐH Quy Nhơn"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
+                disabled={isLockedEdit}
+                className={isLockedEdit ? LOCKED_INPUT_CLASS : undefined}
                 required
               />
 
@@ -466,7 +615,7 @@ export const EventFormPage: React.FC = () => {
           </div>
 
           {/* Section: Thông tin mở rộng */}
-          <div className="border-b border-slate-100 pb-6 space-y-4">
+          <FormSection locked={isLockedEdit} label="Thông tin mở rộng" className="border-b border-slate-100 pb-6 space-y-4">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <ImageIcon className="w-4 h-4 text-blue-600" />
               Thông tin mở rộng
@@ -514,10 +663,10 @@ export const EventFormPage: React.FC = () => {
                 className="w-full px-3.5 py-2 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
-          </div>
+          </FormSection>
 
           {/* Section: Thời gian sự kiện & Đăng ký */}
-          <div className="border-b border-slate-100 pb-6 space-y-4">
+          <FormSection locked={isLockedEdit} label="Lịch trình & Đăng ký" className="border-b border-slate-100 pb-6 space-y-4">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <Calendar className="w-4 h-4 text-blue-600" />
               Lịch trình & Đăng ký
@@ -725,10 +874,10 @@ export const EventFormPage: React.FC = () => {
                 </p>
               </div>
             </div>
-          </div>
+          </FormSection>
 
           {/* Section: Điểm rèn luyện & Đối tượng */}
-          <div className="border-b border-slate-100 pb-6 space-y-4">
+          <FormSection locked={isLockedEdit} label="Điểm rèn luyện & Loại hoạt động" className="border-b border-slate-100 pb-6 space-y-4">
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <Award className="w-4 h-4 text-amber-500" />
               Điểm rèn luyện & Loại hoạt động
@@ -762,10 +911,10 @@ export const EventFormPage: React.FC = () => {
                 required
               />
             </div>
-          </div>
+          </FormSection>
 
           {/* Section: Lớp đối tượng (Audience) */}
-          <div className="space-y-3">
+          <FormSection locked={isLockedEdit} label="Lớp đối tượng được mời tham gia" className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                 <Users className="w-4 h-4 text-teal-600" />
@@ -799,7 +948,7 @@ export const EventFormPage: React.FC = () => {
                 );
               })}
             </div>
-          </div>
+          </FormSection>
 
           {/* Section: Pool giữ chỗ */}
           <div className="border-t border-slate-100 pt-6 space-y-3">
@@ -813,6 +962,7 @@ export const EventFormPage: React.FC = () => {
               quotaTotal={Number(quotaTotal)}
               audienceClasses={audienceClassOptions}
               errors={poolErrors}
+              structureLocked={isLockedEdit}
             />
           </div>
 
@@ -834,6 +984,17 @@ export const EventFormPage: React.FC = () => {
           </div>
         </form>
       </div>
+
+      <ConfirmDialog
+        open={confirmRevertToDraft}
+        title="Lưu thay đổi và đưa sự kiện về bản nháp?"
+        description="Sự kiện đã công bố nhưng chưa có sinh viên đăng ký. Sau khi lưu, sự kiện chuyển về bản nháp và sinh viên tạm thời không thấy sự kiện cho tới khi bạn xem trước và công bố lại."
+        confirmLabel="Lưu và về bản nháp"
+        cancelLabel="Không lưu"
+        loading={saveMutation.isPending}
+        onConfirm={() => saveMutation.mutate()}
+        onCancel={() => setConfirmRevertToDraft(false)}
+      />
     </div>
   );
 };

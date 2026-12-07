@@ -121,6 +121,8 @@ export interface EventDetail extends EventSummary {
   audienceClassIds: string[];
   audienceClasses?: EventAudienceClass[];
   eligible?: boolean;
+  // Backend trả từ QE-102: sự kiện đã công bố có đăng ký thì chỉ sửa được tiêu đề, mô tả và sức chứa.
+  hasRegistrations?: boolean;
   version: number;
   previewedVersion?: number;
   publishedAt?: string;
@@ -149,11 +151,15 @@ export interface OrgClass {
   facultyName: string;
 }
 
+// Góc nhìn của người có cả hai vai trò; thiếu thì backend tự chọn theo vai trò của người xem.
+export type EventPerspective = 'OWNER' | 'STUDENT';
+
 export interface EventQueryParams {
   q?: string;
   activityType?: string;
   page?: number;
   size?: number;
+  as?: EventPerspective;
 }
 
 export interface Page<T> {

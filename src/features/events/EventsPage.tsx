@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchEvents } from '../../api/events';
-import { useAuth } from '../auth/AuthContext';
 import { EmptyState } from '../../components/EmptyState';
 import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -21,6 +20,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { COMMON_ACTIVITY_TYPES, type EventSummary } from './types';
+import { usePerspective } from './perspective';
+import { PerspectiveSwitch } from './PerspectiveSwitch';
 
 function getEventFooterStatus(evt: EventSummary): { label: string; className: string } {
   if (evt.myRegistrationStatus === 'REGISTERED') {
@@ -46,8 +47,7 @@ function getEventFooterStatus(evt: EventSummary): { label: string; className: st
 }
 
 export const EventsPage: React.FC = () => {
-  const { hasRole } = useAuth();
-  const isOwner = hasRole('EVENT_OWNER');
+  const { available, perspective, as, isOwnerView: isOwner, setPerspective } = usePerspective();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activityType, setActivityType] = useState('ALL');
@@ -62,14 +62,20 @@ export const EventsPage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Góc nhìn sinh viên là một danh sách khác nên có mục cache riêng; góc nhìn chủ sự kiện giữ khóa cơ bản.
+  const queryKey =
+    as === 'STUDENT'
+      ? ['events', debouncedQuery, activityType, page, as]
+      : ['events', debouncedQuery, activityType, page];
   const { data: pageData, isLoading, error } = useQuery({
-    queryKey: ['events', debouncedQuery, activityType, page],
+    queryKey,
     queryFn: () =>
       fetchEvents({
         q: debouncedQuery.trim() || undefined,
         activityType: activityType !== 'ALL' ? activityType : undefined,
         page,
         size: 12,
+        as,
       }),
   });
 
@@ -106,12 +112,25 @@ export const EventsPage: React.FC = () => {
           </p>
         </div>
 
-        {isOwner && (
-          <Link to="/events/new">
-            <Button variant="primary" icon={<Plus className="w-4 h-4" />}>
-              Tạo sự kiện mới
-            </Button>
-          </Link>
+        {(available || isOwner) && (
+          <div className="flex flex-wrap items-center gap-3">
+            {available && (
+              <PerspectiveSwitch
+                value={perspective}
+                onChange={(next) => {
+                  setPerspective(next);
+                  setPage(0);
+                }}
+              />
+            )}
+            {isOwner && (
+              <Link to="/events/new">
+                <Button variant="primary" icon={<Plus className="w-4 h-4" />}>
+                  Tạo sự kiện mới
+                </Button>
+              </Link>
+            )}
+          </div>
         )}
       </div>
 
