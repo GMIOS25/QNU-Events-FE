@@ -23,6 +23,7 @@ import type {
   HistoryItem,
   HistoryFilterParams,
   EventStateAction,
+  EventPerspective,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -31,13 +32,18 @@ export async function fetchEvents(params?: EventQueryParams): Promise<Page<Event
   if (params?.activityType) query.set('activityType', params.activityType);
   if (params?.page !== undefined) query.set('page', params.page.toString());
   if (params?.size !== undefined) query.set('size', params.size.toString());
+  if (params?.as) query.set('as', params.as);
 
   const qs = query.toString();
   return apiClient<Page<EventSummary>>(`/api/v1/events${qs ? `?${qs}` : ''}`);
 }
 
-export async function fetchEvent(id: string): Promise<EventDetail> {
-  return apiClient<EventDetail>(`/api/v1/events/${id}`);
+export async function fetchEvent(id: string, as?: EventPerspective): Promise<EventDetail> {
+  return apiClient<EventDetail>(`/api/v1/events/${id}${as ? `?as=${as}` : ''}`);
+}
+
+export async function deleteEvent(id: string): Promise<void> {
+  await apiClient<void>(`/api/v1/events/${id}`, { method: 'DELETE' });
 }
 
 export async function createEvent(data: EventUpsert): Promise<EventDetail> {

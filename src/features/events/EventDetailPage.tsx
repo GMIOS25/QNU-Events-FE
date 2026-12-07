@@ -1,13 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { fetchEvent, previewEvent, publishEvent } from '../../api/events';
-import { useAuth } from '../auth/AuthContext';
+import { fetchEvent, previewEvent, publishEvent, deleteEvent } from '../../api/events';
+import { ApiErrorException } from '../../api/client';
 import { RegistrationSlot } from '../registration';
 import { AttendanceSlot } from '../attendance';
 import { Button } from '../../components/Button';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { useToast } from '../../components/Toast';
 import { EventCancelNotice, EventControlPanel } from './EventControlPanel';
 import { formatDateTime } from '../../lib/time';
 import {
@@ -26,11 +28,14 @@ import {
   Building2,
   Ticket,
   FileClock,
+  Trash2,
   WifiOff,
 } from 'lucide-react';
 import type { PreviewResponse } from './types';
 import { DEFAULT_GPS_RADIUS_METERS } from '../attendance/gpsUtils';
 import { describePoolScope, poolNotes } from './poolUtils';
+import { eventDetailQueryKey, usePerspective } from './perspective';
+import { PerspectiveSwitch } from './PerspectiveSwitch';
 
 function FactTile({
   icon,
@@ -75,19 +80,28 @@ function EventBanner({ url, className }: { url: string; className: string }) {
 export const EventDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { hasRole } = useAuth();
-  const isOwner = hasRole('EVENT_OWNER');
-  const isStudent = hasRole('STUDENT');
+  // Người có cả hai vai trò chọn góc nhìn; hai góc nhìn của một sự kiện là hai dữ liệu khác nhau.
+  const {
+    available: canSwitchPerspective,
+    perspective,
+    as,
+    isOwnerView: isOwner,
+    isStudentView: isStudent,
+    setPerspective,
+  } = usePerspective();
   const queryClient = useQueryClient();
+  const detailQueryKey = eventDetailQueryKey(id ?? '', as);
+  const toast = useToast();
 
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: event, isLoading, error } = useQuery({
-    queryKey: ['event', id],
-    queryFn: () => fetchEvent(id!),
+    queryKey: detailQueryKey,
+    queryFn: () => fetchEvent(id!, as),
     enabled: !!id,
   });
 
@@ -130,25 +144,81 @@ export const EventDetailPage: React.FC = () => {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteEvent(id!),
+    onSuccess: () => {
+      toast.success(`Đã xóa bản nháp "${event?.title}".`);
+      leaveDeletedEvent();
+    },
+    onError: (err: unknown) => {
+      // Đóng hộp thoại để lỗi hiện rõ trên trang, thay vì bị hộp thoại che.
+      setConfirmDelete(false);
+      if (err instanceof ApiErrorException && err.status === 404) {
+        leaveDeletedEvent();
+        return;
+      }
+      if (err instanceof ApiErrorException) {
+        setActionError(err.apiError.message || 'Không thể xóa sự kiện.');
+        // Sự kiện có thể đã đổi trạng thái; chỉ tải lại khi server đã trả lời.
+        queryClient.invalidateQueries({ queryKey: ['event', id] });
+        return;
+      }
+      setActionError('Không thể xóa sự kiện.');
+    },
+  });
+
+  // Bỏ sự kiện vừa xóa khỏi cache khi rời trang: gỡ khi trang còn mount thì useQuery tạo lại truy vấn và tải sự kiện vừa xóa.
+  const deletedRef = useRef(false);
+  useEffect(() => {
+    return () => {
+      if (deletedRef.current) queryClient.removeQueries({ queryKey: ['event', id] });
+    };
+  }, [queryClient, id]);
+
+  const leaveDeletedEvent = () => {
+    deletedRef.current = true;
+    queryClient.invalidateQueries({ queryKey: ['events'] });
+    navigate('/events');
+  };
+
+  // Cùng một thanh trên cùng ở mọi trạng thái (đang tải, lỗi, đã tải) để nút chuyển góc nhìn không bị
+  // tháo ra rồi lắp lại: đổi góc nhìn phải tải dữ liệu khác, mất focus là mất chỗ trên bàn phím.
+  const topBar = (actions?: React.ReactNode) => (
+    <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+      <Link to="/events">
+        <Button variant="ghost" size="sm" icon={<ArrowLeft className="w-4 h-4" />}>
+          Quay lại danh sách
+        </Button>
+      </Link>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {canSwitchPerspective && (
+          <PerspectiveSwitch value={perspective} onChange={setPerspective} />
+        )}
+        {actions}
+      </div>
+    </div>
+  );
+
   if (isLoading) {
     return (
-      <div className="max-w-4xl mx-auto p-12 text-center text-slate-500 text-sm">
-        Đang tải thông tin sự kiện...
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {topBar()}
+        <p className="p-12 text-center text-slate-500 text-sm">Đang tải thông tin sự kiện...</p>
       </div>
     );
   }
 
   if (error || !event) {
     return (
-      <div className="max-w-4xl mx-auto p-8">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        {topBar()}
         <ErrorBanner message="Không tìm thấy sự kiện hoặc bạn không có quyền xem sự kiện này." />
-        <div className="mt-4">
-          <Link to="/events">
-            <Button variant="ghost" icon={<ArrowLeft className="w-4 h-4" />}>
-              Quay lại danh sách
-            </Button>
-          </Link>
-        </div>
+        {canSwitchPerspective && perspective === 'STUDENT' && (
+          <p className="mt-3 text-sm text-slate-600">
+            Góc nhìn sinh viên chỉ thấy sự kiện đã công bố dành cho lớp của bạn. Chuyển về góc nhìn
+            chủ sự kiện để xem bản nháp của bạn.
+          </p>
+        )}
       </div>
     );
   }
@@ -156,50 +226,59 @@ export const EventDetailPage: React.FC = () => {
   const isDraft = event.status === 'DRAFT';
   const isPublished = event.status === 'PUBLISHED';
 
-  return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-      {/* Top Navigation */}
-      <div className="flex items-center justify-between gap-4 mb-6">
-        <Link to="/events">
-          <Button variant="ghost" size="sm" icon={<ArrowLeft className="w-4 h-4" />}>
-            Quay lại danh sách
+  const ownerActions = isOwner ? (
+    <>
+      {(isDraft || isPublished) && (
+        <Link to={`/events/${event.id}/edit`}>
+          <Button variant="outline" size="sm" icon={<Edit className="w-4 h-4" />}>
+            Chỉnh sửa
           </Button>
         </Link>
+      )}
 
-        {isOwner && (
-          <div className="flex items-center gap-2">
-            {isDraft && (
-              <>
-                <Link to={`/events/${event.id}/edit`}>
-                  <Button variant="outline" size="sm" icon={<Edit className="w-4 h-4" />}>
-                    Chỉnh sửa
-                  </Button>
-                </Link>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={previewMutation.isPending}
-                  onClick={() => previewMutation.mutate()}
-                  icon={<Send className="w-4 h-4" />}
-                >
-                  Xem trước & Công bố
-                </Button>
-              </>
-            )}
+      {isDraft && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            icon={<Trash2 className="w-4 h-4" />}
+            className="text-red-600 hover:text-red-700 hover:bg-red-50"
+            onClick={() => {
+              setActionError(null);
+              setConfirmDelete(true);
+            }}
+          >
+            Xóa sự kiện
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={previewMutation.isPending}
+            onClick={() => previewMutation.mutate()}
+            icon={<Send className="w-4 h-4" />}
+          >
+            Xem trước & Công bố
+          </Button>
+        </>
+      )}
 
-            {isPublished && event.attendanceMethod === 'DYNAMIC_QR' && (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => navigate(`/events/${event.id}/qr`)}
-                icon={<QrCode className="w-4 h-4" />}
-              >
-                Màn hình chiếu QR
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
+      {isPublished && event.attendanceMethod === 'DYNAMIC_QR' && (
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => navigate(`/events/${event.id}/qr`)}
+          icon={<QrCode className="w-4 h-4" />}
+        >
+          Màn hình chiếu QR
+        </Button>
+      )}
+    </>
+  ) : null;
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      {topBar(ownerActions)}
 
       {actionError && (
         <div className="mb-6">
@@ -207,7 +286,9 @@ export const EventDetailPage: React.FC = () => {
         </div>
       )}
 
-      {isOwner && isPublished && <EventControlPanel eventId={event.id} event={event} />}
+      {isOwner && isPublished && (
+        <EventControlPanel eventId={event.id} event={event} perspective={as} />
+      )}
 
       {event.status === 'CANCELLED' && <EventCancelNotice event={event} />}
 
@@ -503,6 +584,22 @@ export const EventDetailPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        variant="danger"
+        title="Xóa bản nháp sự kiện?"
+        description={
+          <>
+            Hành động này xóa vĩnh viễn sự kiện &quot;{event.title}&quot;. Bạn không thể hoàn tác.
+          </>
+        }
+        confirmLabel="Xóa sự kiện"
+        cancelLabel="Không xóa"
+        loading={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
 };

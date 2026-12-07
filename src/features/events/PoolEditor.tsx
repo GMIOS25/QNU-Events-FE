@@ -18,6 +18,8 @@ interface PoolEditorProps {
   quotaTotal: number;
   audienceClasses: Array<{ code: string; name: string }>;
   errors: PoolErrors;
+  // Sự kiện đã có đăng ký: server chỉ nhận sức chứa mới, phạm vi và cấu hình pool phải giữ nguyên.
+  structureLocked?: boolean;
 }
 
 interface SelectFieldProps {
@@ -25,6 +27,7 @@ interface SelectFieldProps {
   label: string;
   value: string;
   error?: string;
+  disabled?: boolean;
   onChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   children: React.ReactNode;
 }
@@ -36,7 +39,9 @@ const SCOPE_NAME_LABELS: Partial<Record<PoolScopeType, string>> = {
   CLB: 'Tên câu lạc bộ',
 };
 
-const SelectField: React.FC<SelectFieldProps> = ({ id, label, value, error, onChange, children }) => (
+const LOCKED_INPUT_CLASS = 'disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed';
+
+const SelectField: React.FC<SelectFieldProps> = ({ id, label, value, error, disabled, onChange, children }) => (
   <div className="w-full flex flex-col gap-1 text-left">
     <label htmlFor={id} className="text-sm font-medium text-slate-700">
       {label}
@@ -44,6 +49,7 @@ const SelectField: React.FC<SelectFieldProps> = ({ id, label, value, error, onCh
     <select
       id={id}
       value={value}
+      disabled={disabled}
       onChange={onChange}
       aria-invalid={Boolean(error)}
       aria-describedby={error ? `${id}-error` : undefined}
@@ -51,7 +57,7 @@ const SelectField: React.FC<SelectFieldProps> = ({ id, label, value, error, onCh
         error
           ? 'border-red-400 focus:border-red-500 focus:ring-red-200 bg-red-50/30'
           : 'border-slate-300 focus:border-blue-500 focus:ring-blue-200'
-      }`}
+      } ${disabled ? LOCKED_INPUT_CLASS : ''}`}
     >
       {children}
     </select>
@@ -69,6 +75,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
   quotaTotal,
   audienceClasses,
   errors,
+  structureLocked = false,
 }) => {
   const updatePool = (index: number, changes: Partial<PoolDraft>) => {
     onChange(pools.map((pool, i) => (i === index ? { ...pool, ...changes } : pool)));
@@ -95,18 +102,22 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
           <Layers className="w-4 h-4 text-violet-600" />
           Pool giữ chỗ
         </h2>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          icon={<Plus className="w-3.5 h-3.5" />}
-          onClick={() => onChange([...pools, createPoolDraft(nextPoolPriority(pools))])}
-        >
-          Thêm pool
-        </Button>
+        {!structureLocked && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            icon={<Plus className="w-3.5 h-3.5" />}
+            onClick={() => onChange([...pools, createPoolDraft(nextPoolPriority(pools))])}
+          >
+            Thêm pool
+          </Button>
+        )}
       </div>
       <p className="text-xs text-slate-500">
-        Chia chỉ tiêu thành các nhóm giữ chỗ theo phạm vi. Bỏ trống nếu sự kiện không cần chia.
+        {structureLocked
+          ? 'Sự kiện đã có sinh viên đăng ký nên chỉ đổi được sức chứa từng pool; không thêm, bớt pool hay đổi phạm vi, thứ tự ưu tiên và các cờ.'
+          : 'Chia chỉ tiêu thành các nhóm giữ chỗ theo phạm vi. Bỏ trống nếu sự kiện không cần chia.'}
       </p>
 
       {pools.length === 0 && (
@@ -137,17 +148,19 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
               <h3 id={headingId} className="text-sm font-semibold text-slate-700">
                 Pool {index + 1}
               </h3>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`Xóa pool ${index + 1}`}
-                icon={<Trash2 className="w-3.5 h-3.5" />}
-                className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                onClick={() => removePool(index)}
-              >
-                Xóa
-              </Button>
+              {!structureLocked && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Xóa pool ${index + 1}`}
+                  icon={<Trash2 className="w-3.5 h-3.5" />}
+                  className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                  onClick={() => removePool(index)}
+                >
+                  Xóa
+                </Button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -156,6 +169,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                 label="Phạm vi"
                 value={pool.scopeType}
                 error={poolErrors.scopeType}
+                disabled={structureLocked}
                 onChange={(e) =>
                   updatePool(index, { scopeType: e.target.value as PoolScopeType, scopeRef: '' })
                 }
@@ -173,6 +187,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                   label="Lớp"
                   value={pool.scopeRef}
                   error={poolErrors.scopeRef}
+                  disabled={structureLocked}
                   onChange={(e) => updatePool(index, { scopeRef: e.target.value })}
                 >
                   <option value="">Chọn lớp…</option>
@@ -192,6 +207,8 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                   maxLength={100}
                   value={pool.scopeRef}
                   error={poolErrors.scopeRef}
+                  disabled={structureLocked}
+                  className={structureLocked ? LOCKED_INPUT_CLASS : undefined}
                   onChange={(e) => updatePool(index, { scopeRef: e.target.value })}
                 />
               )}
@@ -225,6 +242,8 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                 min={1}
                 value={pool.priority}
                 error={poolErrors.priority}
+                disabled={structureLocked}
+                className={structureLocked ? LOCKED_INPUT_CLASS : undefined}
                 onChange={(e) => updatePool(index, { priority: e.target.value })}
               />
               <Field
@@ -232,6 +251,8 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                 label="Hạn giữ chỗ (tùy chọn)"
                 type="datetime-local"
                 value={pool.reservedUntil}
+                disabled={structureLocked}
+                className={structureLocked ? LOCKED_INPUT_CLASS : undefined}
                 onChange={(e) => updatePool(index, { reservedUntil: e.target.value })}
               />
             </div>
@@ -242,7 +263,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                   <input
                     type="checkbox"
                     checked={pool.isMandatory}
-                    disabled={pool.allowOverflow}
+                    disabled={structureLocked || pool.allowOverflow}
                     onChange={(e) => updatePool(index, { isMandatory: e.target.checked })}
                     aria-describedby={pool.allowOverflow ? flagsHintId : undefined}
                     className="rounded text-blue-600 focus:ring-blue-500"
@@ -253,7 +274,7 @@ export const PoolEditor: React.FC<PoolEditorProps> = ({
                   <input
                     type="checkbox"
                     checked={pool.allowOverflow}
-                    disabled={pool.isMandatory}
+                    disabled={structureLocked || pool.isMandatory}
                     onChange={(e) => updatePool(index, { allowOverflow: e.target.checked })}
                     aria-describedby={pool.isMandatory ? flagsHintId : undefined}
                     className="rounded text-blue-600 focus:ring-blue-500"

@@ -1,8 +1,10 @@
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { PoolEditor } from '../features/events/PoolEditor';
-import { createPoolDraft } from '../features/events/poolUtils';
+import { createPoolDraft, poolDraftsFromEvent } from '../features/events/poolUtils';
 import type { PoolDraft, PoolErrors } from '../features/events/poolUtils';
+import type { EventPool } from '../features/events/types';
+import { toLocalDateTimeInput } from '../lib/time';
 
 const audienceClasses = [{ code: 'K49CNTT1', name: 'Công nghệ thông tin K49 A' }];
 
@@ -11,7 +13,7 @@ function lastChange(onChange: ReturnType<typeof vi.fn<(pools: PoolDraft[]) => vo
   return calls[calls.length - 1][0];
 }
 
-function renderEditor(pools: PoolDraft[], errors: PoolErrors = {}) {
+function renderEditor(pools: PoolDraft[], errors: PoolErrors = {}, structureLocked = false) {
   const onChange = vi.fn<(pools: PoolDraft[]) => void>();
   render(
     <PoolEditor
@@ -20,6 +22,7 @@ function renderEditor(pools: PoolDraft[], errors: PoolErrors = {}) {
       quotaTotal={50}
       audienceClasses={audienceClasses}
       errors={errors}
+      structureLocked={structureLocked}
     />
   );
   return { onChange };
@@ -211,5 +214,82 @@ describe('PoolEditor [QE-12]', () => {
     expect(
       within(group).getByText('Trùng phạm vi với một pool khác trong cùng sự kiện.')
     ).toBeInTheDocument();
+  });
+});
+
+describe('PoolEditor while the event already has registrations [QE-102]', () => {
+  const storedPools: EventPool[] = [
+    {
+      id: 'pool-1',
+      scopeType: 'LOP',
+      scopeRef: 'K49CNTT1',
+      capacity: 30,
+      used: 12,
+      priority: 1,
+      allowOverflow: false,
+      isMandatory: true,
+      reservedUntil: '2026-12-14T16:00:00.000Z',
+    },
+    { id: 'pool-2', scopeType: 'KHOA', scopeRef: 'CNTT', capacity: 20, used: 20, priority: 2, allowOverflow: true, isMandatory: false },
+  ];
+  const drafts = poolDraftsFromEvent(storedPools);
+
+  it('keeps the capacity editable but locks the scope, priority, reservation and flags', () => {
+    renderEditor(drafts, {}, true);
+    const first = within(screen.getByRole('group', { name: 'Pool 1' }));
+    const second = within(screen.getByRole('group', { name: 'Pool 2' }));
+
+    expect(first.getByRole('combobox', { name: 'Phạm vi' })).toBeDisabled();
+    expect(first.getByRole('combobox', { name: 'Lớp' })).toBeDisabled();
+    expect(first.getByRole('spinbutton', { name: 'Thứ tự ưu tiên' })).toBeDisabled();
+    expect(first.getByLabelText('Hạn giữ chỗ (tùy chọn)')).toBeDisabled();
+    expect(first.getByRole('checkbox', { name: 'Pool bắt buộc' })).toBeDisabled();
+    expect(first.getByRole('checkbox', { name: 'Cho phép mượn chỗ' })).toBeDisabled();
+    expect(second.getByRole('textbox', { name: 'Tên khoa' })).toBeDisabled();
+
+    expect(first.getByRole('spinbutton', { name: 'Sức chứa' })).toBeEnabled();
+    expect(second.getByRole('spinbutton', { name: 'Sức chứa' })).toBeEnabled();
+  });
+
+  it('still fills the inputs with the stored pool so the owner sees what is locked', () => {
+    renderEditor(drafts, {}, true);
+    const first = within(screen.getByRole('group', { name: 'Pool 1' }));
+
+    expect(first.getByRole('combobox', { name: 'Lớp' })).toHaveValue('K49CNTT1');
+    expect(first.getByRole('spinbutton', { name: 'Thứ tự ưu tiên' })).toHaveValue(1);
+    expect(first.getByLabelText('Hạn giữ chỗ (tùy chọn)')).toHaveValue(
+      toLocalDateTimeInput('2026-12-14T16:00:00.000Z')
+    );
+    expect(first.getByRole('checkbox', { name: 'Pool bắt buộc' })).toBeChecked();
+  });
+
+  it('offers no way to add or remove a pool', () => {
+    renderEditor(drafts, {}, true);
+
+    expect(screen.queryByRole('button', { name: 'Thêm pool' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Xóa pool/ })).not.toBeInTheDocument();
+  });
+
+  it('offers no way to add a first pool while the locked event has none', () => {
+    renderEditor([], {}, true);
+
+    expect(screen.getByText('Chưa có pool giữ chỗ.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Thêm pool' })).not.toBeInTheDocument();
+  });
+
+  it('still updates a capacity from its input', () => {
+    const { onChange } = renderEditor(drafts, {}, true);
+
+    fireEvent.change(within(screen.getByRole('group', { name: 'Pool 1' })).getByRole('spinbutton', { name: 'Sức chứa' }), {
+      target: { value: '45' },
+    });
+
+    expect(lastChange(onChange)[0]).toMatchObject({ key: 'pool-1', capacity: '45' });
+  });
+
+  it('says that only the capacity may change', () => {
+    renderEditor(drafts, {}, true);
+
+    expect(screen.getByText(/chỉ đổi được sức chứa từng pool/)).toBeInTheDocument();
   });
 });

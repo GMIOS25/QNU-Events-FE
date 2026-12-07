@@ -16,11 +16,14 @@ import {
   validateCancelReason,
 } from './eventControls';
 import type { GateState, GateToggle, GateTone } from './eventControls';
-import type { EventDetail, EventStateAction } from './types';
+import type { EventDetail, EventPerspective, EventStateAction } from './types';
+import { eventDetailQueryKey } from './perspective';
 
 interface EventControlPanelProps {
   eventId: string;
   event: EventDetail;
+  // Góc nhìn mà trang chi tiết đang mở; thiếu là trang không theo góc nhìn nào.
+  perspective?: EventPerspective;
 }
 
 const GATE_DOT_CLASS: Record<GateTone, string> = {
@@ -78,8 +81,10 @@ const GateRow: React.FC<{
   );
 };
 
-export const EventControlPanel: React.FC<EventControlPanelProps> = ({ eventId, event }) => {
+export const EventControlPanel: React.FC<EventControlPanelProps> = ({ eventId, event, perspective }) => {
   const queryClient = useQueryClient();
+  // Trang chi tiết có thể đang mở sự kiện theo một góc nhìn; phải ghi vào đúng mục cache mà trang đang đọc.
+  const detailQueryKey = eventDetailQueryKey(eventId, perspective);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
@@ -92,15 +97,15 @@ export const EventControlPanel: React.FC<EventControlPanelProps> = ({ eventId, e
   // Dữ liệu server trả về đã là trạng thái mới nhất nên thay thẳng vào cache; hủy lần tải đang chạy
   // kẻo nó về sau và ghi đè bằng dữ liệu cũ hơn.
   const applyDetail = async (detail: EventDetail) => {
-    await queryClient.cancelQueries({ queryKey: ['event', eventId] });
-    queryClient.setQueryData(['event', eventId], detail);
+    await queryClient.cancelQueries({ queryKey: detailQueryKey });
+    queryClient.setQueryData(detailQueryKey, detail);
     queryClient.invalidateQueries({ queryKey: ['events'] });
   };
 
   // Chỉ tải lại khi server đã trả lời (dữ liệu có thể đã đổi); mất mạng thì dữ liệu còn nguyên,
   // mà lần tải lại lỗi sẽ khiến trang chi tiết hiện màn "không tìm thấy".
   const reloadIfServerAnswered = (err: unknown) => {
-    if (err instanceof ApiErrorException) queryClient.invalidateQueries({ queryKey: ['event', eventId] });
+    if (err instanceof ApiErrorException) queryClient.invalidateQueries({ queryKey: detailQueryKey });
   };
 
   const stateMutation = useMutation({
