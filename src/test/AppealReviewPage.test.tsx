@@ -281,4 +281,20 @@ describe('AppealReviewPage [QE-159]', () => {
     expect(await screen.findByText(/tệp ảnh có thể bị hỏng/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tải lại ảnh' })).toBeInTheDocument();
   });
+
+  it('[P1-2] renders event title as plain text for CVHT and clickable link for EVENT_OWNER', async () => {
+    vi.mocked(appealsApi.fetchReviewAppeals).mockResolvedValue(pageOf([pending]));
+
+    const { unmount } = renderPage('CVHT');
+    const cvhtDialog = await openFirst();
+    expect(cvhtDialog).toHaveTextContent('Hội thảo AI');
+    expect(cvhtDialog.querySelector('a[href="/events/evt-1"]')).toBeNull();
+    unmount();
+
+    renderPage('EVENT_OWNER');
+    const ownerDialog = await openFirst();
+    const ownerLink = ownerDialog.querySelector('a[href="/events/evt-1"]');
+    expect(ownerLink).not.toBeNull();
+    expect(ownerLink).toHaveTextContent('Hội thảo AI');
+  });
 });

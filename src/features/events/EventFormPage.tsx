@@ -700,7 +700,13 @@ export const EventFormPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field
-                label={attendanceMethod === 'GPS' ? 'Mở cửa sổ điểm danh GPS' : 'Mở cửa sổ điểm danh QR'}
+                label={
+                  attendanceMethod === 'GPS'
+                    ? 'Mở cửa sổ điểm danh GPS'
+                    : attendanceMethod === 'EVIDENCE'
+                      ? 'Mở cửa sổ điểm danh minh chứng'
+                      : 'Mở cửa sổ điểm danh QR'
+                }
                 type="datetime-local"
                 value={attendanceOpenAt}
                 onChange={(e) => setAttendanceOpenAt(e.target.value)}
@@ -708,7 +714,13 @@ export const EventFormPage: React.FC = () => {
               />
 
               <Field
-                label={attendanceMethod === 'GPS' ? 'Đóng cửa sổ điểm danh GPS' : 'Đóng cửa sổ điểm danh QR'}
+                label={
+                  attendanceMethod === 'GPS'
+                    ? 'Đóng cửa sổ điểm danh GPS'
+                    : attendanceMethod === 'EVIDENCE'
+                      ? 'Đóng cửa sổ điểm danh minh chứng'
+                      : 'Đóng cửa sổ điểm danh QR'
+                }
                 type="datetime-local"
                 value={attendanceCloseAt}
                 onChange={(e) => setAttendanceCloseAt(e.target.value)}
@@ -724,10 +736,10 @@ export const EventFormPage: React.FC = () => {
               onChange={(e) => setEvidenceDeadline(e.target.value)}
             />
 
-            {/* Phương thức điểm danh (DYNAMIC_QR / GPS) */}
+            {/* Phương thức điểm danh (DYNAMIC_QR / GPS / EVIDENCE) */}
             <div className="space-y-3 pt-2">
               <label className="text-sm font-medium text-slate-700 block">Phương thức điểm danh</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label
                   className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
                     attendanceMethod === 'DYNAMIC_QR'
@@ -776,6 +788,32 @@ export const EventFormPage: React.FC = () => {
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       Kiểm tra tọa độ sinh viên nằm trong bán kính địa điểm tổ chức.
+                    </p>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                    attendanceMethod === 'EVIDENCE'
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="attendanceMethod"
+                    value="EVIDENCE"
+                    checked={attendanceMethod === 'EVIDENCE'}
+                    onChange={() => setAttendanceMethod('EVIDENCE')}
+                    className="mt-1 text-amber-600 focus:ring-amber-500"
+                  />
+                  <div>
+                    <div className="font-semibold text-sm flex items-center gap-1.5">
+                      <ImageIcon className="w-4 h-4 text-amber-600" />
+                      Ảnh minh chứng
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Sinh viên tải ảnh minh chứng tham gia để Ban cán sự duyệt.
                     </p>
                   </div>
                 </label>

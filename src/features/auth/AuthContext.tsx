@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { UserInfo, UserRole, LoginResponse } from './types';
 import {
   apiClient,
+  ApiErrorException,
   getCookie,
   refreshAuthSession,
   setTokenProvider,
@@ -196,29 +197,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyLoginResponse(res);
   };
 
-  const logout = async () => {
-    setSessionNotice(null);
+  const revokeOnServer = async (endpoint: '/api/v1/auth/logout' | '/api/v1/auth/logout-all') => {
     try {
-      if (token) {
-        await apiClient('/api/v1/auth/logout', { method: 'POST' });
+      const currentToken = tokenRef.current;
+      if (currentToken) {
+        try {
+          await apiClient(endpoint, { method: 'POST' });
+          return;
+        } catch (err) {
+          if (!(err instanceof ApiErrorException && err.status === 401)) {
+            return;
+          }
+        }
+      }
+
+      if (getCookie('XSRF-TOKEN')) {
+        const refreshed = await refreshAuthSession({ notifyListener: false });
+        if (refreshed?.accessToken) {
+          await apiClient(endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${refreshed.accessToken}` },
+          });
+        }
       }
     } catch {
-      // Ignore network errors on logout
+      // Ignore network or final 401 errors on logout so local cleanup always finishes
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await revokeOnServer('/api/v1/auth/logout');
     } finally {
       clearSession();
+      setSessionNotice(null);
     }
   };
 
   const logoutAll = async () => {
-    setSessionNotice(null);
     try {
-      if (token) {
-        await apiClient('/api/v1/auth/logout-all', { method: 'POST' });
-      }
-    } catch {
-      // Ignore network errors on logout-all
+      await revokeOnServer('/api/v1/auth/logout-all');
     } finally {
       clearSession();
+      setSessionNotice(null);
     }
   };
 

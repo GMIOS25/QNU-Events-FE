@@ -258,5 +258,17 @@ describe('EventDetailPage component [QE-31]', () => {
     expect(screen.getByText('Điểm danh khi mất mạng')).toBeInTheDocument();
     expect(screen.getByText('Được phép')).toBeInTheDocument();
   });
+
+  it('renders evidence attendance window label for EVIDENCE events [P1-3]', async () => {
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValueOnce({
+      ...mockDetail,
+      attendanceMethod: 'EVIDENCE',
+    });
+
+    renderEventDetailPage();
+
+    expect(await screen.findByText('Cửa sổ điểm danh minh chứng')).toBeInTheDocument();
+    expect(screen.queryByText('Cửa sổ điểm danh QR')).not.toBeInTheDocument();
+  });
 });
 

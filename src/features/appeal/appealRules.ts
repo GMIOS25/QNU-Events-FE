@@ -15,7 +15,7 @@ export const CATEGORY_HINTS: Record<AppealCategory, string> = {
   ATTENDANCE_MISSING: 'Xử lý bởi Cố vấn học tập. Hạn: 5 ngày lịch kể từ khi đóng điểm danh.',
   EVIDENCE_REJECTED: 'Xử lý bởi Cố vấn học tập. Hạn: 5 ngày lịch kể từ khi minh chứng bị từ chối.',
   GPS_OR_QR_ERROR: 'Xử lý bởi Cố vấn học tập. Hạn: 5 ngày lịch kể từ khi đóng điểm danh.',
-  NO_SHOW_WAIVER: 'Gửi thẳng Ban tổ chức, không phúc khảo được. Hạn: 5 ngày lịch kể từ khi đóng điểm danh.',
+  NO_SHOW_WAIVER: 'Gửi thẳng Ban tổ chức, không phúc khảo được. Hạn: 5 ngày lịch kể từ khi chốt no-show.',
   OTHER: 'Xử lý bởi Cố vấn học tập. Hạn: 5 ngày lịch kể từ khi đóng điểm danh.',
 };
 

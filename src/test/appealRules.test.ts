@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CATEGORY_HINTS,
   eligibleAppealCategories,
   canOpenNewAppeal,
   appealErrorMessage,
@@ -101,5 +102,12 @@ describe('formatElapsed [QE-159]', () => {
     expect(formatElapsed('2026-12-05T06:50:00Z', now)).toBe('5 giờ 10 phút');
     expect(formatElapsed('2026-12-05T11:52:00Z', now)).toBe('8 phút');
     expect(formatElapsed(undefined, now)).toBe('—');
+  });
+});
+
+describe('CATEGORY_HINTS [P1-5]', () => {
+  it('anchors NO_SHOW_WAIVER deadline hint on noshow processing timestamp', () => {
+    expect(CATEGORY_HINTS.NO_SHOW_WAIVER).toContain('chốt no-show');
+    expect(CATEGORY_HINTS.NO_SHOW_WAIVER).not.toContain('đóng điểm danh');
   });
 });
