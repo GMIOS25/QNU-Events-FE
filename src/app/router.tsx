@@ -1,12 +1,23 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { Layout } from './Layout';
-import { RequireRole } from '../features/auth/AuthContext';
+import { RequireRole, useAuth } from '../features/auth/AuthContext';
+import { defaultHomeRoute } from '../features/auth/roleHome';
 import { LoginPage } from '../features/auth/LoginPage';
+import { UnauthorizedPage } from '../features/auth/UnauthorizedPage';
 import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { EventQrPage } from '../features/events/EventQrPage';
+import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
+import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
+import { AdminImporterPage } from '../features/importer/AdminImporterPage';
+import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
+
+const RoleHomeRedirect = () => {
+  const { user } = useAuth();
+  return <Navigate to={defaultHomeRoute(user?.roles)} replace />;
+};
 
 export const router = createBrowserRouter([
   {
@@ -23,11 +34,15 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <Navigate to="/events" replace />,
+        element: <RoleHomeRedirect />,
       },
       {
         path: 'events',
-        element: <EventsPage />,
+        element: (
+          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+            <EventsPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'events/new',
@@ -39,7 +54,11 @@ export const router = createBrowserRouter([
       },
       {
         path: 'events/:id',
-        element: <EventDetailPage />,
+        element: (
+          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+            <EventDetailPage />
+          </RequireRole>
+        ),
       },
       {
         path: 'events/:id/edit',
@@ -56,6 +75,52 @@ export const router = createBrowserRouter([
             <HistoryPage />
           </RequireRole>
         ),
+      },
+      {
+        path: 'review',
+        element: (
+          <RequireRole roles={['CLASS_REPRESENTATIVE']}>
+            <EvidenceReviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'admin/assignments',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <ClassAssignmentsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'admin/imports',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <AdminImporterPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // V-01: CVHT xử lý khiếu nại vòng 1 (QE-159)
+        path: 'advisor/appeals',
+        element: (
+          <RequireRole roles={['CVHT']}>
+            <AppealReviewPage role="CVHT" />
+          </RequireRole>
+        ),
+      },
+      {
+        // O-06: Event Owner xử lý phúc khảo vòng 2 & NO_SHOW_WAIVER (QE-159)
+        path: 'owner/appeals',
+        element: (
+          <RequireRole roles={['EVENT_OWNER']}>
+            <AppealReviewPage role="EVENT_OWNER" />
+          </RequireRole>
+        ),
+      },
+      {
+        path: 'unauthorized',
+        element: <UnauthorizedPage />,
       },
     ],
   },

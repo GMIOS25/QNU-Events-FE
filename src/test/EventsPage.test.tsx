@@ -100,6 +100,85 @@ describe('EventsPage component [QE-31]', () => {
     expect(screen.getByText('✓ Bạn đã giữ chỗ')).toBeInTheDocument();
   });
 
+  it('renders WAITING_LIST status label on event card footer [QE-126]', async () => {
+    const waitlistEvent: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-wait',
+      title: 'Workshop Cloud Native',
+      myRegistrationStatus: 'WAITING_LIST',
+    };
+    const pageResponse: Page<EventSummary> = {
+      content: [waitlistEvent],
+      totalElements: 1,
+      totalPages: 1,
+      size: 12,
+      number: 0,
+    };
+    vi.mocked(eventsApi.fetchEvents).mockResolvedValueOnce(pageResponse);
+
+    renderEventsPage();
+
+    expect(await screen.findByText('Workshop Cloud Native')).toBeInTheDocument();
+    expect(screen.getByText('⏳ Đang trong danh sách chờ')).toBeInTheDocument();
+  });
+
+  it('renders waitlist-open footer label when quota is full within registration window and closed label when closed early or expired', async () => {
+    const futureDeadline = new Date(Date.now() + 86_400_000).toISOString();
+    const pastDeadline = new Date(Date.now() - 86_400_000).toISOString();
+
+    const fullOpenWaitlistByFlag: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-full-flag',
+      title: 'Sự kiện hết suất còn mở flag',
+      myRegistrationStatus: null,
+      remainingQuota: 0,
+      registrationOpen: true,
+    };
+    const fullOpenWaitlistByDeadline: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-full-deadline',
+      title: 'Sự kiện hết suất còn hạn',
+      myRegistrationStatus: null,
+      remainingQuota: 0,
+      registrationOpen: false,
+      registrationDeadline: futureDeadline,
+    };
+    const fullClosedEarly: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-full-closed-early',
+      title: 'Sự kiện đóng sớm',
+      myRegistrationStatus: null,
+      remainingQuota: 0,
+      registrationOpen: false,
+      registrationClosedEarly: true,
+      registrationDeadline: futureDeadline,
+    };
+    const fullExpired: EventSummary = {
+      ...mockEvents[1],
+      id: 'evt-full-expired',
+      title: 'Sự kiện hết hạn',
+      myRegistrationStatus: null,
+      remainingQuota: 0,
+      registrationOpen: false,
+      registrationDeadline: pastDeadline,
+    };
+
+    const pageResponse: Page<EventSummary> = {
+      content: [fullOpenWaitlistByFlag, fullOpenWaitlistByDeadline, fullClosedEarly, fullExpired],
+      totalElements: 4,
+      totalPages: 1,
+      size: 12,
+      number: 0,
+    };
+    vi.mocked(eventsApi.fetchEvents).mockResolvedValueOnce(pageResponse);
+
+    renderEventsPage();
+
+    expect(await screen.findByText('Sự kiện hết suất còn mở flag')).toBeInTheDocument();
+    expect(screen.getAllByText('Hết suất · Mở hàng chờ')).toHaveLength(2);
+    expect(screen.getAllByText('Đã đóng đăng ký')).toHaveLength(2);
+  });
+
   it('filters events by activityType and resets filters (AC3)', async () => {
     const pageResponse: Page<EventSummary> = {
       content: [mockEvents[0]],

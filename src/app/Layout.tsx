@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
+import { defaultHomeRoute } from '../features/auth/roleHome';
 import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   CalendarCheck,
   Calendar,
+  ClipboardCheck,
   History,
   PlusCircle,
   LogOut,
@@ -15,6 +17,9 @@ import {
   PanelLeft,
   ShieldCheck,
   GraduationCap,
+  ClipboardList,
+  MessageSquareWarning,
+  Upload,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -22,6 +27,7 @@ const ROLE_LABELS: Record<string, string> = {
   STUDENT: 'Sinh viên',
   EVENT_OWNER: 'Ban tổ chức',
   CLASS_REPRESENTATIVE: 'Ban cán sự',
+  CVHT: 'Cố vấn học tập',
   SYSTEM_ADMIN: 'Quản trị hệ thống',
 };
 
@@ -29,16 +35,24 @@ interface SidebarContentProps {
   user: UserInfo | null;
   isOwner: boolean;
   isStudent: boolean;
+  isBcs: boolean;
+  isCvht: boolean;
+  isAdmin: boolean;
   pathname: string;
   onNavigate?: () => void;
+  onLogoutAll: () => void;
 }
 
 const SidebarContent: React.FC<SidebarContentProps> = ({
   user,
   isOwner,
   isStudent,
+  isBcs,
+  isCvht,
+  isAdmin,
   pathname,
   onNavigate,
+  onLogoutAll,
 }) => {
   const isEventsActive =
     pathname === '/' ||
@@ -46,6 +60,11 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
   const isHistoryActive = pathname === '/history';
+  const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
+  const isAssignmentsActive = pathname === '/admin/assignments';
+  const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
+  const isAdvisorAppealsActive = pathname === '/advisor/appeals';
+  const isOwnerAppealsActive = pathname === '/owner/appeals';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -60,7 +79,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
       <div className="rounded-xl p-3.5 bg-[#E5F4FC]/70 border border-[#0789B7]/20">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-lg bg-[#0789B7] text-white flex items-center justify-center shrink-0">
-            {isOwner ? (
+            {isOwner || (!isCvht && isAdmin) ? (
               <ShieldCheck className="w-5 h-5" aria-hidden="true" />
             ) : (
               <GraduationCap className="w-5 h-5" aria-hidden="true" />
@@ -68,7 +87,15 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[#0789B7] leading-snug">
-              {isOwner ? 'Không gian tổ chức sự kiện' : 'Không gian sinh viên'}
+              {isOwner
+                ? 'Không gian tổ chức sự kiện'
+                : isCvht
+                  ? 'Không gian cố vấn học tập'
+                  : isBcs
+                    ? 'Không gian ban cán sự'
+                  : isAdmin
+                    ? 'Không gian quản trị hệ thống'
+                    : 'Không gian sinh viên'}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
@@ -79,24 +106,48 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
       {/* Grouped Navigation Sections */}
       <nav aria-label="Điều hướng chính" className="flex-1 flex flex-col gap-5">
-        <div>
-          <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
-            SỰ KIỆN
-          </p>
-          <div className="space-y-1">
-            <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
-              <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
-            </Link>
-
-            {isOwner && (
-              <Link to="/events/new" onClick={onNavigate} className={navLinkClass(isCreateEventActive)}>
-                <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Tạo sự kiện mới</span>
+        {(isOwner || isStudent || isBcs || isCvht) && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              SỰ KIỆN
+            </p>
+            <div className="space-y-1">
+              <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
+                <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
               </Link>
-            )}
+
+              {isOwner && (
+                <Link to="/events/new" onClick={onNavigate} className={navLinkClass(isCreateEventActive)}>
+                  <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Tạo sự kiện mới</span>
+                </Link>
+              )}
+            </div>
           </div>
-        </div>
+        )}
+
+        {(isCvht || isOwner) && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              KHIẾU NẠI
+            </p>
+            <div className="space-y-1">
+              {isCvht && (
+                <Link to="/advisor/appeals" onClick={onNavigate} className={navLinkClass(isAdvisorAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Khiếu nại vòng 1</span>
+                </Link>
+              )}
+              {isOwner && (
+                <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
+                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Phúc khảo & miễn no-show</span>
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
 
         {isStudent && (
           <div>
@@ -111,16 +162,71 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
             </div>
           </div>
         )}
+
+        {isBcs && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              DUYỆT
+            </p>
+            <div className="space-y-1">
+              <Link to="/review" onClick={onNavigate} className={navLinkClass(isReviewActive)}>
+                <ClipboardCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Duyệt minh chứng</span>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {isAdmin && (
+          <div>
+            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
+              QUẢN TRỊ
+            </p>
+            <div className="space-y-1">
+              <Link
+                to="/admin/assignments"
+                onClick={onNavigate}
+                className={navLinkClass(isAssignmentsActive)}
+              >
+                <ClipboardList className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Phân công BCS / CVHT</span>
+              </Link>
+              <Link
+                to="/admin/imports"
+                onClick={onNavigate}
+                className={navLinkClass(isImportsActive)}
+              >
+                <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Nhập dữ liệu</span>
+              </Link>
+            </div>
+          </div>
+        )}
       </nav>
+
+      <div className="pt-3 border-t border-[#DCE5EE]">
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            onLogoutAll();
+          }}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#73899B] hover:bg-[#FFF2F0] hover:text-[#B64D40] transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Đăng xuất tất cả thiết bị</span>
+        </button>
+      </div>
     </div>
   );
 };
 
 export const Layout: React.FC = () => {
-  const { user, logout, hasRole } = useAuth();
+  const { user, logout, logoutAll, hasRole } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [logoutAllMode, setLogoutAllMode] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileDrawerPath, setMobileDrawerPath] = useState<string | null>(null);
@@ -128,6 +234,9 @@ export const Layout: React.FC = () => {
 
   const isOwner = hasRole('EVENT_OWNER');
   const isStudent = hasRole('STUDENT');
+  const isBcs = hasRole('CLASS_REPRESENTATIVE');
+  const isCvht = hasRole('CVHT');
+  const isAdmin = hasRole('SYSTEM_ADMIN');
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -143,11 +252,16 @@ export const Layout: React.FC = () => {
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      await logout();
+      if (logoutAllMode) {
+        await logoutAll();
+      } else {
+        await logout();
+      }
       navigate('/login', { replace: true });
     } finally {
       setIsLoggingOut(false);
       setShowLogoutConfirm(false);
+      setLogoutAllMode(false);
     }
   };
 
@@ -187,7 +301,7 @@ export const Layout: React.FC = () => {
             </button>
 
             <Link
-              to="/events"
+              to={defaultHomeRoute(user?.roles)}
               className="flex items-center gap-2.5 font-bold text-lg text-[#25435E] hover:text-[#0789B7] transition-colors"
             >
               <div className="w-9 h-9 bg-[#0789B7] text-white rounded-xl flex items-center justify-center shadow-xs">
@@ -231,7 +345,10 @@ export const Layout: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setShowLogoutConfirm(true)}
+              onClick={() => {
+                setLogoutAllMode(false);
+                setShowLogoutConfirm(true);
+              }}
               icon={<LogOut className="w-4 h-4 text-[#73899B]" aria-hidden="true" />}
               title="Đăng xuất"
               className="!border-[#DCE5EE] !text-[#25435E] hover:!bg-[#F3F8FC] hover:!text-[#B64D40]"
@@ -250,7 +367,14 @@ export const Layout: React.FC = () => {
               user={user}
               isOwner={isOwner}
               isStudent={isStudent}
+              isBcs={isBcs}
+              isCvht={isCvht}
+              isAdmin={isAdmin}
               pathname={location.pathname}
+              onLogoutAll={() => {
+                setLogoutAllMode(true);
+                setShowLogoutConfirm(true);
+              }}
             />
           </aside>
         )}
@@ -279,8 +403,15 @@ export const Layout: React.FC = () => {
                 user={user}
                 isOwner={isOwner}
                 isStudent={isStudent}
+                isBcs={isBcs}
+                isCvht={isCvht}
+                isAdmin={isAdmin}
                 pathname={location.pathname}
                 onNavigate={() => setMobileDrawerPath(null)}
+                onLogoutAll={() => {
+                  setLogoutAllMode(true);
+                  setShowLogoutConfirm(true);
+                }}
               />
             </aside>
           </div>
@@ -305,15 +436,17 @@ export const Layout: React.FC = () => {
         aria-label="Điều hướng di động"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around"
       >
-        <Link
-          to="/events"
-          className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
-            isEventsActive ? 'text-[#0789B7]' : 'text-[#73899B]'
-          }`}
-        >
-          <Calendar className="w-5 h-5" aria-hidden="true" />
-          <span>Sự kiện</span>
-        </Link>
+        {(isOwner || isStudent || isBcs || isCvht) && (
+          <Link
+            to="/events"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              isEventsActive ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <Calendar className="w-5 h-5" aria-hidden="true" />
+            <span>Sự kiện</span>
+          </Link>
+        )}
 
         {isStudent && (
           <Link
@@ -324,6 +457,20 @@ export const Layout: React.FC = () => {
           >
             <History className="w-5 h-5" aria-hidden="true" />
             <span>Lịch sử</span>
+          </Link>
+        )}
+
+        {isBcs && (
+          <Link
+            to="/review"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/review' || location.pathname.startsWith('/review/')
+                ? 'text-[#0789B7]'
+                : 'text-[#73899B]'
+            }`}
+          >
+            <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
+            <span>Duyệt</span>
           </Link>
         )}
 
@@ -339,6 +486,30 @@ export const Layout: React.FC = () => {
           </Link>
         )}
 
+        {/* Tài khoản có cả CVHT và EVENT_OWNER cần 2 lối vào riêng (review FE #34) */}
+        {isCvht && (
+          <Link
+            to="/advisor/appeals"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/advisor/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>{isOwner ? 'KN vòng 1' : 'Khiếu nại'}</span>
+          </Link>
+        )}
+        {isOwner && (
+          <Link
+            to="/owner/appeals"
+            className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+              location.pathname === '/owner/appeals' ? 'text-[#0789B7]' : 'text-[#73899B]'
+            }`}
+          >
+            <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
+            <span>{isCvht ? 'Phúc khảo' : 'Khiếu nại'}</span>
+          </Link>
+        )}
+
         <div className="flex flex-col items-center gap-1 py-1 px-3 text-xs text-[#73899B]">
           <User className="w-5 h-5" aria-hidden="true" />
           <span className="truncate max-w-[72px]">{user?.loginId || user?.fullName}</span>
@@ -347,13 +518,20 @@ export const Layout: React.FC = () => {
 
       <ConfirmDialog
         open={showLogoutConfirm}
-        title="Đăng xuất khỏi hệ thống"
-        description="Bạn có chắc chắn muốn đăng xuất? Phiên đăng nhập hiện tại sẽ bị thu hồi."
-        confirmLabel="Đăng xuất"
+        title={logoutAllMode ? 'Đăng xuất khỏi tất cả thiết bị' : 'Đăng xuất khỏi hệ thống'}
+        description={
+          logoutAllMode
+            ? 'Toàn bộ phiên đăng nhập trên mọi thiết bị sẽ bị thu hồi ngay lập tức.'
+            : 'Bạn có chắc chắn muốn đăng xuất? Phiên đăng nhập hiện tại sẽ bị thu hồi.'
+        }
+        confirmLabel={logoutAllMode ? 'Đăng xuất tất cả' : 'Đăng xuất'}
         variant="danger"
         loading={isLoggingOut}
         onConfirm={handleLogout}
-        onCancel={() => setShowLogoutConfirm(false)}
+        onCancel={() => {
+          setShowLogoutConfirm(false);
+          setLogoutAllMode(false);
+        }}
       />
     </div>
   );
