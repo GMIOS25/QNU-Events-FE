@@ -12,6 +12,7 @@ import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
+import { AuditLogPage } from '../features/audit/AuditLogPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
 
 const RoleHomeRedirect = () => {
@@ -97,6 +98,15 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['SYSTEM_ADMIN']}>
             <AdminImporterPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // UC028 / QE-208: tra cứu nhật ký kiểm toán (chỉ đọc)
+        path: 'admin/audit-logs',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <AuditLogPage />
           </RequireRole>
         ),
       },
