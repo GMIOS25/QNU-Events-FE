@@ -110,4 +110,19 @@ describe('Layout navigation', () => {
     expect(hrefs).not.toContain('/owner/appeals');
     expect(screen.getByRole('link', { name: /QNU Events/i })).toHaveAttribute('href', '/advisor/appeals');
   });
+
+  it('[QE-208] shows the audit-log link only to SYSTEM_ADMIN', () => {
+    setUserRoles(['SYSTEM_ADMIN']);
+    renderLayout();
+    expect(screen.getByRole('link', { name: 'Nhật ký kiểm toán' })).toHaveAttribute('href', '/admin/audit-logs');
+  });
+
+  it.each([['STUDENT'], ['CLASS_REPRESENTATIVE'], ['CVHT'], ['EVENT_OWNER']])(
+    '[QE-208] hides the audit-log link from %s',
+    (role) => {
+      setUserRoles([role as never]);
+      renderLayout();
+      expect(screen.queryByRole('link', { name: 'Nhật ký kiểm toán' })).not.toBeInTheDocument();
+    }
+  );
 });

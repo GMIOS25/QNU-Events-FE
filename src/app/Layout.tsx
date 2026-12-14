@@ -20,6 +20,7 @@ import {
   ClipboardList,
   MessageSquareWarning,
   Upload,
+  ScrollText,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -63,6 +64,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
   const isAssignmentsActive = pathname === '/admin/assignments';
   const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
+  const isAuditLogsActive = pathname === '/admin/audit-logs';
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
   const isOwnerAppealsActive = pathname === '/owner/appeals';
 
@@ -198,6 +200,14 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               >
                 <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Nhập dữ liệu</span>
+              </Link>
+              <Link
+                to="/admin/audit-logs"
+                onClick={onNavigate}
+                className={navLinkClass(isAuditLogsActive)}
+              >
+                <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Nhật ký kiểm toán</span>
               </Link>
             </div>
           </div>

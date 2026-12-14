@@ -105,3 +105,16 @@ export function formatElapsed(since: string | Date | undefined | null, nowMs: nu
   if (hours > 0) return `${hours} giờ ${minutes} phút`;
   return `${minutes} phút`;
 }
+
+/**
+ * Giá trị <input type="datetime-local"> hiểu theo GIỜ VIỆT NAM (GMT+7, không phụ thuộc múi giờ trình duyệt)
+ * → ISO-8601 UTC. Chuỗi rỗng/không hợp lệ trả null.
+ */
+export function vnLocalInputToUtcIso(value: string | undefined | null): string | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const [, y, mo, d, h, mi, s] = match;
+  const date = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s ?? '00'}+07:00`);
+  return isNaN(date.getTime()) ? null : date.toISOString();
+}
