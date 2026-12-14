@@ -75,6 +75,7 @@ interface AuthContextType {
   sessionNotice: SessionNotice | null;
   clearSessionNotice: () => void;
   login: (loginId: string, password: string, remember?: boolean) => Promise<void>;
+  loginWithGoogle: (idToken: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   logoutAll: () => Promise<void>;
   hasRole: (role: UserRole) => boolean;
@@ -197,6 +198,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyLoginResponse(res);
   };
 
+  const loginWithGoogle = async (idToken: string, remember = false) => {
+    setSessionNotice(null);
+    const res = await apiClient<LoginResponse>('/api/v1/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, rememberMe: remember }),
+    });
+
+    queryClient.clear();
+    applyLoginResponse(res);
+  };
+
   const revokeOnServer = async (endpoint: '/api/v1/auth/logout' | '/api/v1/auth/logout-all') => {
     try {
       const currentToken = tokenRef.current;
@@ -260,6 +272,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sessionNotice,
         clearSessionNotice,
         login,
+        loginWithGoogle,
         logout,
         logoutAll,
         hasRole,

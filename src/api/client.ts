@@ -97,7 +97,12 @@ export function resolveApiUrl(
 
 function isLoginEndpoint(targetUrl: string): boolean {
   const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
-  return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
+  return (
+    pathOnly === '/api/v1/auth/login' ||
+    pathOnly.endsWith('/auth/login') ||
+    pathOnly === '/api/v1/auth/google' ||
+    pathOnly.endsWith('/auth/google')
+  );
 }
 
 function isLogoutEndpoint(targetUrl: string): boolean {

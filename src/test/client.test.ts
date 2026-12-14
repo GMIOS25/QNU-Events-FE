@@ -50,6 +50,13 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
       })
     ).rejects.toBeInstanceOf(ApiErrorException);
 
+    await expect(
+      apiClient('/api/v1/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ idToken: 'bad-google-token' }),
+      })
+    ).rejects.toBeInstanceOf(ApiErrorException);
+
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 

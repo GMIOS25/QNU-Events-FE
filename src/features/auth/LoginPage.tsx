@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
+import { GoogleLoginButton } from './GoogleLoginButton';
+import { mapGoogleAuthError } from './googleErrorMap';
 import { Field } from '../../components/Field';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -19,15 +21,17 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export const LoginPage: React.FC = () => {
-  const { login, sessionNotice, clearSessionNotice } = useAuth();
+  const { login, loginWithGoogle, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [serverError, setServerError] = useState<{ message: string; code?: string } | null>(null);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   const {
     register,
     handleSubmit,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -41,16 +45,20 @@ export const LoginPage: React.FC = () => {
   const showDemoAccounts = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
   const activeAlert = serverError ?? sessionNotice;
 
+  const navigateAfterLogin = useCallback(() => {
+    const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
+    const from = fromState?.pathname
+      ? `${fromState.pathname}${fromState.search ?? ''}${fromState.hash ?? ''}`
+      : '/';
+    navigate(from, { replace: true });
+  }, [location.state, navigate]);
+
   const onSubmit = async (data: LoginFormData) => {
     setServerError(null);
     clearSessionNotice();
     try {
       await login(data.loginId, data.password, Boolean(data.rememberMe));
-      const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
-      const from = fromState?.pathname
-        ? `${fromState.pathname}${fromState.search ?? ''}${fromState.hash ?? ''}`
-        : '/';
-      navigate(from, { replace: true });
+      navigateAfterLogin();
     } catch (err) {
       if (err instanceof ApiErrorException) {
         setServerError({
@@ -64,6 +72,36 @@ export const LoginPage: React.FC = () => {
       }
     }
   };
+
+  const handleGoogleCredential = useCallback(
+    async (idToken: string) => {
+      setServerError(null);
+      clearSessionNotice();
+      setIsGoogleSubmitting(true);
+      try {
+        await loginWithGoogle(idToken, Boolean(getValues('rememberMe')));
+        navigateAfterLogin();
+      } catch (err) {
+        if (err instanceof ApiErrorException) {
+          setServerError({
+            message: mapGoogleAuthError(err.apiError.code, err.apiError.message),
+            code: err.apiError.code,
+          });
+        } else {
+          setServerError({
+            message: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng.',
+          });
+        }
+      } finally {
+        setIsGoogleSubmitting(false);
+      }
+    },
+    [clearSessionNotice, getValues, loginWithGoogle, navigateAfterLogin]
+  );
+
+  const handleGoogleClientError = useCallback((message: string) => {
+    setServerError({ message });
+  }, []);
 
   const handleQuickFill = (loginId: string) => {
     setValue('loginId', loginId);
@@ -156,12 +194,26 @@ export const LoginPage: React.FC = () => {
                 type="submit"
                 variant="primary"
                 loading={isSubmitting}
+                disabled={isGoogleSubmitting}
                 className="w-full !bg-[#0789B7] hover:!bg-[#087DB4] focus:!ring-[#0789B7] text-white font-semibold"
               >
                 Đăng nhập
               </Button>
             </div>
           </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="flex-1 h-px bg-[#DCE5EE]" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">Hoặc</span>
+            <div className="flex-1 h-px bg-[#DCE5EE]" />
+          </div>
+
+          <GoogleLoginButton
+            onCredential={handleGoogleCredential}
+            onError={handleGoogleClientError}
+            disabled={isSubmitting}
+            loading={isGoogleSubmitting}
+          />
 
           {showDemoAccounts && (
             <div className="mt-6 pt-5 border-t border-[#DCE5EE]">
