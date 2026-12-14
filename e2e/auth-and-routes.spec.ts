@@ -6,6 +6,7 @@ test.describe('Authentication & Access Control', () => {
     await expect(page).toHaveURL(/.*login/);
     await expect(page.locator('h2')).toContainText(/QNU Events/i);
     await expect(page.locator('button[type="submit"]')).toContainText(/Đăng nhập/i);
+    await expect(page.getByRole('button', { name: /Tiếp tục với Google \(Email QNU\)/i })).toBeVisible();
   });
 
   test('displays login error on invalid credentials', async ({ page }) => {
