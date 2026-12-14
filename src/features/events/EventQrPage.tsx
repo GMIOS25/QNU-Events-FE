@@ -126,7 +126,7 @@ export const EventQrPage: React.FC = () => {
             variant="outline"
             size="sm"
             onClick={() => refetch()}
-            className="border-slate-700 text-slate-200 hover:bg-slate-800"
+            className="!bg-slate-800 hover:!bg-slate-700 !border-slate-600 !text-slate-100"
           >
             Làm mới ngay
           </Button>
@@ -201,7 +201,7 @@ export const EventQrPage: React.FC = () => {
                   variant="outline"
                   size="sm"
                   onClick={handleCopyToken}
-                  className="shrink-0 border-slate-600 text-slate-200 hover:bg-slate-700"
+                  className="shrink-0 !bg-slate-800 hover:!bg-slate-700 !border-slate-600 !text-slate-100"
                   icon={copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 >
                   {copied ? 'Đã chép' : 'Chép mã'}
