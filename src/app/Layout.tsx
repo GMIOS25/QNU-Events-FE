@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
 import { defaultHomeRoute } from '../features/auth/roleHome';
+import { NotificationBell } from '../features/notifications/NotificationBell';
 import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
@@ -352,6 +353,8 @@ export const Layout: React.FC = () => {
               </div>
             )}
 
+            <NotificationBell />
+
             <Button
               variant="outline"
               size="sm"
@@ -444,7 +447,7 @@ export const Layout: React.FC = () => {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Điều hướng di động"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around overflow-x-auto gap-1"
       >
         {(isOwner || isStudent || isBcs || isCvht) && (
           <Link
@@ -518,6 +521,44 @@ export const Layout: React.FC = () => {
             <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
             <span>{isCvht ? 'Phúc khảo' : 'Khiếu nại'}</span>
           </Link>
+        )}
+
+        {isAdmin && (
+          <>
+            <Link
+              to="/admin/assignments"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/assignments')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <ClipboardList className="w-5 h-5" aria-hidden="true" />
+              <span>Phân công</span>
+            </Link>
+            <Link
+              to="/admin/imports"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/imports')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <Upload className="w-5 h-5" aria-hidden="true" />
+              <span>Nhập liệu</span>
+            </Link>
+            <Link
+              to="/admin/audit-logs"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/audit-logs')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <ScrollText className="w-5 h-5" aria-hidden="true" />
+              <span>Nhật ký</span>
+            </Link>
+          </>
         )}
 
         <div className="flex flex-col items-center gap-1 py-1 px-3 text-xs text-[#73899B]">

@@ -125,4 +125,17 @@ describe('Layout navigation', () => {
       expect(screen.queryByRole('link', { name: 'Nhật ký kiểm toán' })).not.toBeInTheDocument();
     }
   );
+
+  it('[QE-101] renders NotificationBell and SYSTEM_ADMIN mobile navigation links', () => {
+    setUserRoles(['SYSTEM_ADMIN']);
+    renderLayout('/admin/assignments');
+
+    expect(screen.getByRole('button', { name: 'Thông báo' })).toBeInTheDocument();
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+    const hrefs = Array.from(mobileNav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toContain('/admin/assignments');
+    expect(hrefs).toContain('/admin/imports');
+    expect(hrefs).toContain('/admin/audit-logs');
+  });
 });

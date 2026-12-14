@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft, LogIn } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import { defaultHomeRoute } from './roleHome';
 
 export const UnauthorizedPage: React.FC = () => {
   const { user, logout } = useAuth();
@@ -27,7 +28,7 @@ export const UnauthorizedPage: React.FC = () => {
 
         <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
           <Link
-            to="/events"
+            to={defaultHomeRoute(user?.roles)}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0789B7] hover:bg-[#087DB4] text-white text-sm font-semibold transition-colors"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />

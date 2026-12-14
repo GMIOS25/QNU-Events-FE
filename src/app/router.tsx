@@ -115,7 +115,7 @@ export const router = createBrowserRouter([
         path: 'advisor/appeals',
         element: (
           <RequireRole roles={['CVHT']}>
-            <AppealReviewPage role="CVHT" />
+            <AppealReviewPage key="CVHT" role="CVHT" />
           </RequireRole>
         ),
       },
@@ -124,7 +124,7 @@ export const router = createBrowserRouter([
         path: 'owner/appeals',
         element: (
           <RequireRole roles={['EVENT_OWNER']}>
-            <AppealReviewPage role="EVENT_OWNER" />
+            <AppealReviewPage key="EVENT_OWNER" role="EVENT_OWNER" />
           </RequireRole>
         ),
       },

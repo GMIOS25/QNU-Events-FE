@@ -36,7 +36,7 @@ describe('UnauthorizedPage', () => {
     expect(screen.getByRole('link', { name: /quay về trang chủ/i })).toHaveAttribute('href', '/events');
   });
 
-  it('offers CVHT label when signed in as CVHT', () => {
+  it('offers CVHT label when signed in as CVHT and points home link to /advisor/appeals', () => {
     mockUseAuth.mockReturnValue({
       user: {
         id: 'u2',
@@ -54,5 +54,32 @@ describe('UnauthorizedPage', () => {
     );
 
     expect(screen.getByText(/CVHT/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /quay về trang chủ/i })).toHaveAttribute(
+      'href',
+      '/advisor/appeals'
+    );
+  });
+
+  it('points SYSTEM_ADMIN home link to /admin/assignments', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'u3',
+        loginId: 'admin01',
+        fullName: 'Quản trị 1',
+        roles: ['SYSTEM_ADMIN'],
+      },
+      logout: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <UnauthorizedPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('link', { name: /quay về trang chủ/i })).toHaveAttribute(
+      'href',
+      '/admin/assignments'
+    );
   });
 });

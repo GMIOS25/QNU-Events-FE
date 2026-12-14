@@ -6,7 +6,7 @@ import {
   fetchMyRegistration,
   registerEvent,
 } from '../../api/events';
-import { useAuth } from '../auth/AuthContext';
+import { usePerspective } from '../events/perspective';
 import { Button } from '../../components/Button';
 import { StatusBadge } from '../../components/StatusBadge';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -69,8 +69,7 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
   onRegistered,
   onCancelled,
 }) => {
-  const { hasRole } = useAuth();
-  const isStudent = hasRole('STUDENT');
+  const { isStudentView: isStudent } = usePerspective();
   const queryClient = useQueryClient();
   const nowMs = useNow(15_000);
 
