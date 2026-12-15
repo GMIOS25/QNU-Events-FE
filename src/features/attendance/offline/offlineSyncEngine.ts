@@ -254,7 +254,14 @@ function buildRequestItem(
   }
   const fileRef = `file_${item.clientAttemptId}`;
   if (item.fileBlob) {
-    filesByPartName[fileRef] = item.fileBlob;
+    // Khi đọc lại từ IndexedDB sau đóng/mở trình duyệt, Blob có thể không còn là File:
+    // bọc lại thành File giữ nguyên tên và MIME type gốc (A-QE78-01).
+    filesByPartName[fileRef] =
+      item.fileBlob instanceof File || typeof File === 'undefined'
+        ? item.fileBlob
+        : new File([item.fileBlob], item.fileName || `${fileRef}.jpg`, {
+            type: item.fileMimeType || item.fileBlob.type || 'image/jpeg',
+          });
   }
   return {
     clientAttemptId: item.clientAttemptId,
