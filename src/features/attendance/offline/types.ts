@@ -40,6 +40,8 @@ export interface OfflineQueueItem {
   acceptedAt?: string | null;
   submittedAt?: string | null;
   syncDeadlineAt?: string | null;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number | null;
   remainingAttempts?: number | null;
   canRetry?: boolean | null;
   syncedAt?: string | null;

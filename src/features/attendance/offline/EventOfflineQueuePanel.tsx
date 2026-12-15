@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { formatDateTime } from '../../../lib/time';
+import { formatDistanceMeters } from '../gpsUtils';
 import type { OfflineQueueItem } from './types';
 
 export interface EventOfflineQueuePanelProps {
@@ -146,6 +147,17 @@ export const EventOfflineQueuePanel: React.FC<EventOfflineQueuePanelProps> = ({
                 Ghi nhận lúc {formatDateTime(item.capturedAt)}
                 {item.fileName ? ` · ${item.fileName}` : ''}
               </p>
+
+              {item.state === 'SYNCED' &&
+                item.method === 'OFFLINE_GPS' &&
+                typeof item.distanceMeters === 'number' &&
+                typeof item.allowedRadiusMeters === 'number' && (
+                  <p className="text-[11px] opacity-85" data-testid="offline-gps-verified-distance">
+                    Khoảng cách xác thực:{' '}
+                    {formatDistanceMeters(item.distanceMeters, item.allowedRadiusMeters, false)} /{' '}
+                    {item.allowedRadiusMeters} m cho phép.
+                  </p>
+                )}
 
               {item.errorMessage && (
                 <p className="text-[11px] font-medium">
