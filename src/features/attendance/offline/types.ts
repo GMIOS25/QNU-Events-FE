@@ -32,12 +32,18 @@ export interface OfflineQueueItem {
   serverOutcome?: 'ACCEPTED' | 'PENDING' | 'REJECTED';
   attendanceStatus?: 'ACCEPTED' | 'PENDING' | 'NOT_CHECKED_IN';
   reasonCode?: string | null;
+  detailReason?: string | null;
   errorMessage?: string | null;
   isOfflineLateSync?: boolean;
   attendanceId?: string | null;
   evidenceId?: string | null;
   acceptedAt?: string | null;
   submittedAt?: string | null;
+  syncDeadlineAt?: string | null;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number | null;
+  remainingAttempts?: number | null;
+  canRetry?: boolean | null;
   syncedAt?: string | null;
   lastAttemptAt?: string | null;
   retryCount: number;
