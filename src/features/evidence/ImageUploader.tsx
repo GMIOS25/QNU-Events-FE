@@ -9,7 +9,11 @@ import { createIdempotencyKey } from '../../lib/idempotency';
 import { isIndexedDbAvailable } from '../attendance/offline/offlineQueueDb';
 import { enqueueOfflineEvidenceItem } from '../attendance/offline/offlineSyncEngine';
 import { OfflineQueueStorageError } from '../attendance/offline/types';
-import { readOnlineStatus, readStoredSessionUserId } from '../attendance/offline/useOfflineQueue';
+import {
+  readOnlineStatus,
+  readStoredSessionUserId,
+  useOnlineStatus,
+} from '../attendance/offline/useOfflineQueue';
 import type { EvidenceCheckInResponse } from '../events/types';
 
 export const MAX_EVIDENCE_FILE_BYTES_EXCLUSIVE = 5 * 1024 * 1024;
@@ -102,6 +106,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   const [offlineSavedNotice, setOfflineSavedNotice] = useState<string | null>(null);
   const [pendingSubmission, setPendingSubmission] = useState<PendingEvidenceSubmission | null>(null);
   const currentUserId = readStoredSessionUserId();
+  const isOnline = useOnlineStatus();
 
   const replacePreviewUrl = (nextFile: File | null) => {
     if (previewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -314,6 +319,25 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
           <strong>150 ngày</strong> sau khi sự kiện kết thúc.
         </p>
       </div>
+
+      {!isOnline && (
+        <div
+          role="status"
+          data-testid="evidence-offline-mode-banner"
+          className={`rounded-lg border p-3 text-xs flex items-start gap-2.5 ${
+            allowOfflineSync
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <CloudUpload className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            {allowOfflineSync
+              ? 'Đang mất kết nối mạng: ảnh minh chứng sẽ được lưu tạm trong bộ nhớ thiết bị gắn với tài khoản của bạn (Chờ đồng bộ) và tự động gửi vào hàng chờ Ban cán sự duyệt (PENDING) khi có mạng trở lại.'
+              : 'Đang mất kết nối mạng và sự kiện này không cho phép lưu ảnh minh chứng ngoại tuyến.'}
+          </span>
+        </div>
+      )}
 
       {submitError && (
         <ErrorBanner message={submitError} onDismiss={() => setSubmitError(null)} />
