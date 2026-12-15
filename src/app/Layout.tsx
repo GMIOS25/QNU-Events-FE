@@ -3,6 +3,7 @@ import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
 import { defaultHomeRoute } from '../features/auth/roleHome';
 import { NotificationBell } from '../features/notifications/NotificationBell';
+import { OfflineQueueBar } from '../features/attendance/offline/OfflineQueueBar';
 import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
@@ -432,6 +433,7 @@ export const Layout: React.FC = () => {
 
         {/* Main Content + Figma Footer */}
         <div className="flex-1 min-w-0 flex flex-col bg-[#F3F8FC]">
+          <OfflineQueueBar />
           <main className="flex-1 pb-6 md:pb-8">
             <Outlet />
           </main>
