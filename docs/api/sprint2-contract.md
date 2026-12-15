@@ -153,6 +153,56 @@ interface EvidenceReviewItem {
 
 > Không bao giờ trả `storageKey`, đường dẫn filesystem, URL công khai hay email cá nhân trong `EvidenceReviewItem`. Ảnh gốc phục vụ riêng qua `GET /api/v1/review/evidences/{id}/file` (`QE-24`).
 
+### Chi tiết Hợp đồng `POST /api/v1/events/{id}/attendance/offline-sync` (`QE-33`, `A-QE33-01..06`)
+
+- **Content-Type:** `application/json` (cho `OFFLINE_QR` / `OFFLINE_GPS`) hoặc `multipart/form-data` (part `payload` = JSON `OfflineSyncBatchRequest`; các tệp ảnh `EVIDENCE` gắn part theo `item.fileRef` hoặc mặc định `file_<clientAttemptId>`).
+- **Header bắt buộc:** `Idempotency-Key` (`1..100` ký tự). Giới hạn batch `1..20` mục, cấm trùng `clientAttemptId` trong cùng request (`400 VALIDATION_FAILED`).
+
+```typescript
+interface OfflineSyncItemRequest {
+  clientAttemptId: string;
+  payloadSha256: string;
+  method: "OFFLINE_QR" | "OFFLINE_GPS" | "EVIDENCE";
+  capturedAt: string;
+  token?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  fileRef?: string;
+}
+
+interface OfflineSyncBatchRequest {
+  items: OfflineSyncItemRequest[];
+}
+
+interface OfflineSyncItemResult {
+  clientAttemptId: string;
+  outcome: "ACCEPTED" | "PENDING" | "REJECTED";
+  attendanceStatus: "ACCEPTED" | "PENDING" | "NOT_CHECKED_IN";
+  reasonCode?: string | null;
+  detailReason?: string | null;
+  message?: string | null;
+  isOfflineLateSync: boolean;
+  httpStatus: number;
+  replayed: boolean;
+  attendanceId?: string | null;
+  evidenceId?: string | null;
+  acceptedAt?: string | null;
+  submittedAt?: string | null;
+  syncDeadlineAt?: string | null;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number | null;
+  attemptCount?: number | null;
+  maxAttempts?: number | null;
+  remainingAttempts?: number | null;
+  canRetry?: boolean | null;
+}
+
+interface OfflineSyncBatchResponse {
+  results: OfflineSyncItemResult[];
+}
+```
+
 ---
 
 ## 6. Khiếu nại 2 Vòng & Tuyến thẳng `NO_SHOW_WAIVER` (`QE-59`, `QE-60`)
