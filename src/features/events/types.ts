@@ -237,6 +237,51 @@ export interface ProxyEvidenceCheckInResponse {
   isProxy: boolean;
 }
 
+export type OfflineSyncMethod = 'OFFLINE_QR' | 'OFFLINE_GPS' | 'EVIDENCE';
+
+export interface OfflineSyncItemRequest {
+  clientAttemptId: string;
+  payloadSha256: string;
+  method: OfflineSyncMethod;
+  capturedAt: string;
+  token?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  fileRef?: string;
+}
+
+export interface OfflineSyncBatchRequest {
+  items: OfflineSyncItemRequest[];
+}
+
+export interface OfflineSyncItemResult {
+  clientAttemptId: string;
+  outcome: 'ACCEPTED' | 'PENDING' | 'REJECTED';
+  attendanceStatus: 'ACCEPTED' | 'PENDING' | 'NOT_CHECKED_IN';
+  reasonCode?: string | null;
+  detailReason?: string | null;
+  message?: string | null;
+  isOfflineLateSync: boolean;
+  httpStatus: number;
+  replayed: boolean;
+  attendanceId?: string | null;
+  evidenceId?: string | null;
+  acceptedAt?: string | null;
+  submittedAt?: string | null;
+  syncDeadlineAt?: string | null;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number | null;
+  attemptCount?: number | null;
+  maxAttempts?: number | null;
+  remainingAttempts?: number | null;
+  canRetry?: boolean | null;
+}
+
+export interface OfflineSyncBatchResponse {
+  results: OfflineSyncItemResult[];
+}
+
 export interface MyAttendanceResponse {
   status: 'ACCEPTED' | 'PENDING' | 'REJECTED' | 'NOT_CHECKED_IN';
   acceptedAt?: string | null;

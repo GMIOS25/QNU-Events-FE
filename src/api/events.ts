@@ -19,6 +19,8 @@ import type {
   GpsCheckInResponse,
   EvidenceCheckInResponse,
   ProxyEvidenceCheckInResponse,
+  OfflineSyncBatchRequest,
+  OfflineSyncBatchResponse,
   MyAttendanceResponse,
   HistoryItem,
   HistoryFilterParams,
@@ -168,6 +170,35 @@ export async function submitProxyEvidence(
     method: 'POST',
     idempotencyKey,
     body: formData,
+  });
+}
+
+export async function syncOfflineAttendance(
+  eventId: string,
+  payload: OfflineSyncBatchRequest,
+  filesByPartName?: Record<string, Blob>,
+  key?: string
+): Promise<OfflineSyncBatchResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const fileEntries = filesByPartName ? Object.entries(filesByPartName) : [];
+  if (fileEntries.length > 0) {
+    const formData = new FormData();
+    formData.append('payload', JSON.stringify(payload));
+    for (const [partName, blob] of fileEntries) {
+      const fileName = blob instanceof File && blob.name ? blob.name : `${partName}.jpg`;
+      formData.append(partName, blob, fileName);
+    }
+    return apiClient<OfflineSyncBatchResponse>(`/api/v1/events/${eventId}/attendance/offline-sync`, {
+      method: 'POST',
+      idempotencyKey,
+      body: formData,
+    });
+  }
+
+  return apiClient<OfflineSyncBatchResponse>(`/api/v1/events/${eventId}/attendance/offline-sync`, {
+    method: 'POST',
+    idempotencyKey,
+    body: JSON.stringify(payload),
   });
 }
 
