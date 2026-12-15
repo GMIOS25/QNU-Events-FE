@@ -193,7 +193,13 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const maxAttempts = localMaxAttempts ?? myAttendance?.maxAttempts ?? 3;
   const attemptCount = Math.max(localAttemptCount ?? 0, myAttendance?.attemptCount ?? 0);
   const canRetry =
-    localCanRetry !== null ? localCanRetry : myAttendance ? myAttendance.canRetry : true;
+    myAttendance?.canRetry === false
+      ? false
+      : localCanRetry !== null
+        ? localCanRetry
+        : myAttendance
+          ? myAttendance.canRetry
+          : true;
 
   const isLimitReached = !acceptedAt && (!canRetry || attemptCount >= maxAttempts);
   const allowedRadiusMeters = event?.allowedRadiusMeters ?? DEFAULT_GPS_RADIUS_METERS;
@@ -868,6 +874,25 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
             </div>
           ) : (
             <>
+              {!offlineQueue.isOnline && isAttendanceOpen && !isLimitReached && (
+                <div
+                  role="status"
+                  data-testid="qr-offline-mode-banner"
+                  className={`rounded-lg border p-3 text-xs flex items-start gap-2.5 ${
+                    isAllowOfflineSync
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  <CloudUpload className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {isAllowOfflineSync
+                      ? 'Đang mất kết nối mạng: mã QR bạn quét sẽ được lưu tạm vào hàng đợi ngoại tuyến (Chờ đồng bộ) và chỉ xác nhận Đã điểm danh sau khi máy chủ kiểm tra chữ ký lúc có mạng trở lại.'
+                      : 'Đang mất kết nối mạng và sự kiện này không cho phép lưu điểm danh ngoại tuyến.'}
+                  </span>
+                </div>
+              )}
+
               {/* Camera Scanner Container */}
               {isScannerOpen && !isLimitReached && (
                 <div className="bg-white p-4 rounded-xl border border-slate-200">
@@ -950,7 +975,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                     variant="outline"
                     type="submit"
                     disabled={!manualToken.trim() || isActionDisabled}
-                    loading={checkInMutation.isPending}
+                    loading={checkInMutation.isPending || isQueueingOffline}
                   >
                     Gửi mã
                   </Button>
