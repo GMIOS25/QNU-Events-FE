@@ -305,8 +305,6 @@ export interface HistoryFilterParams {
   sort?: string;
 }
 
-export type AppealRound = 1 | 2;
-
 export interface HistoryItem {
   eventId: string;
   title: string;
@@ -334,7 +332,7 @@ export interface HistoryItem {
   evidenceRejectionReason?: string;
   // Đơn khiếu nại mới nhất (ưu tiên Vòng 2 nếu đã phúc khảo).
   appealStatus?: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
-  appealRound?: AppealRound;
+  appealRound?: 1 | 2;
   // QE-58/QE-156 (BE PR #77): id bản ghi điểm danh gắn với minh chứng mới nhất; không có minh chứng thì
   // là bản ghi điểm danh đang hiển thị; vắng mặt khi NOT_CHECKED_IN. FE gửi giá trị này làm attendanceId
   // khi nộp khiếu nại EVIDENCE_REJECTED; nếu vắng mặt, FE ẩn loại khiếu nại này.
