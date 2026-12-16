@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   CalendarCheck,
   Calendar,
+  CalendarDays,
   ClipboardCheck,
   History,
   PlusCircle,
@@ -61,6 +62,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     pathname === '/events' ||
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
+  const isCalendarActive = pathname === '/calendar';
   const isHistoryActive = pathname === '/history';
   const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
   const isAssignmentsActive = pathname === '/admin/assignments';
@@ -124,6 +126,13 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 <Link to="/events/new" onClick={onNavigate} className={navLinkClass(isCreateEventActive)}>
                   <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Tạo sự kiện mới</span>
+                </Link>
+              )}
+
+              {(isOwner || isStudent || isCvht) && (
+                <Link to="/calendar" onClick={onNavigate} className={navLinkClass(isCalendarActive)}>
+                  <CalendarDays className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Lịch sự kiện</span>
                 </Link>
               )}
             </div>

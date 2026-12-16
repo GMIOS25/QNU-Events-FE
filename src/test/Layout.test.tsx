@@ -1,8 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Layout } from '../app/Layout';
 import type { UserInfo } from '../features/auth/types';
+
+const ACTIVE_LINK_CLASS = 'bg-[#E5F4FC]';
+// Thanh bên desktop và ngăn kéo di động cùng dựng SidebarContent.
+const SIDEBAR_AND_DRAWER = 2;
 
 const auth = vi.hoisted(() => ({
   user: {
@@ -29,6 +33,7 @@ function renderLayout(initialEntry = '/events') {
       <Routes>
         <Route path="/" element={<Layout />}>
           <Route path="events" element={<div>Trang sự kiện</div>} />
+          <Route path="calendar" element={<div>Trang lịch</div>} />
           <Route path="admin/assignments" element={<div>Trang phân công</div>} />
           <Route path="admin/imports" element={<div>Trang nhập dữ liệu</div>} />
         </Route>
@@ -137,5 +142,51 @@ describe('Layout navigation', () => {
     expect(hrefs).toContain('/admin/assignments');
     expect(hrefs).toContain('/admin/imports');
     expect(hrefs).toContain('/admin/audit-logs');
+  });
+
+  it.each([['STUDENT'], ['EVENT_OWNER'], ['CVHT']])(
+    '[QE-105] shows the calendar link to %s and marks it while the calendar is open',
+    (role) => {
+      setUserRoles([role as never]);
+      renderLayout('/calendar');
+
+      const calendarLink = screen.getByRole('link', { name: 'Lịch sự kiện' });
+      expect(calendarLink).toHaveAttribute('href', '/calendar');
+      const mainNav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+      const activeLinks = within(mainNav)
+        .getAllByRole('link')
+        .filter((link) => link.className.includes(ACTIVE_LINK_CLASS));
+      expect(activeLinks).toEqual([calendarLink]);
+    }
+  );
+
+  it('[QE-105] shows both the events link and the calendar link to an event owner', () => {
+    setUserRoles(['EVENT_OWNER']);
+    renderLayout('/events');
+
+    expect(screen.getByRole('link', { name: 'Sự kiện của tôi' })).toHaveAttribute('href', '/events');
+    expect(screen.getByRole('link', { name: 'Lịch sự kiện' }).className).not.toContain(ACTIVE_LINK_CLASS);
+  });
+
+  it.each([['CLASS_REPRESENTATIVE'], ['SYSTEM_ADMIN']])(
+    '[QE-105] hides the calendar link from %s because the server answers 403',
+    (role) => {
+      setUserRoles([role as never]);
+      renderLayout();
+
+      expect(screen.queryByRole('link', { name: 'Lịch sự kiện' })).not.toBeInTheDocument();
+    }
+  );
+
+  it('[QE-105] reaches the calendar from the mobile drawer and leaves the bottom bar as it is', () => {
+    setUserRoles(['STUDENT']);
+    renderLayout('/events');
+
+    const bottomBar = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+    expect(within(bottomBar).queryByRole('link', { name: 'Lịch sự kiện' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mở menu điều hướng' }));
+
+    expect(screen.getAllByRole('link', { name: 'Lịch sự kiện' })).toHaveLength(SIDEBAR_AND_DRAWER);
   });
 });
