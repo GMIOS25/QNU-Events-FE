@@ -24,6 +24,8 @@ import type {
   HistoryFilterParams,
   EventStateAction,
   EventPerspective,
+  CalendarQuery,
+  CalendarEventItem,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -44,6 +46,16 @@ export async function fetchEvent(id: string, as?: EventPerspective): Promise<Eve
 
 export async function deleteEvent(id: string): Promise<void> {
   await apiClient<void>(`/api/v1/events/${id}`, { method: 'DELETE' });
+}
+
+export async function fetchCalendar(params: CalendarQuery): Promise<CalendarEventItem[]> {
+  const query = new URLSearchParams();
+  query.set('view', params.view);
+  query.set('from', params.from);
+  query.set('to', params.to);
+  if (params.as) query.set('as', params.as);
+
+  return apiClient<CalendarEventItem[]>(`/api/v1/events/calendar?${query.toString()}`);
 }
 
 export async function createEvent(data: EventUpsert): Promise<EventDetail> {
@@ -191,22 +203,28 @@ export async function fetchHistory(params?: HistoryFilterParams): Promise<Page<H
 }
 
 export const HISTORY_SUMMARY_PAGE_SIZE = 100;
+// Số trang giả định trước khi có phản hồi của trang đầu tiên.
+const HISTORY_STARTING_TOTAL_PAGES = 1;
+
+// Đệ quy theo từng trang cho tới khi hết số trang mà server báo.
+async function collectHistoryPage(
+  collected: readonly HistoryItem[],
+  page: number,
+  totalPages: number,
+  pageSize: number
+): Promise<HistoryItem[]> {
+  if (page >= totalPages) return [...collected];
+  const result = await fetchHistory({ page, size: pageSize });
+  const items = [...collected, ...result.content];
+  // Phòng trường hợp server trả trang rỗng bất thường: dừng để không lặp vô hạn.
+  if (!result.content.length) return items;
+  return collectHistoryPage(items, page + 1, result.totalPages, pageSize);
+}
 
 /**
  * Tải toàn bộ lịch sử của sinh viên bằng cách duyệt lần lượt từng trang (không cắt cứng số dòng).
  * Dùng cho KPI tổng quan vì BE chưa có endpoint tổng hợp (QE-58).
  */
 export async function fetchAllHistory(pageSize = HISTORY_SUMMARY_PAGE_SIZE): Promise<HistoryItem[]> {
-  const items: HistoryItem[] = [];
-  let page = 0;
-  let totalPages = 1;
-  while (page < totalPages) {
-    const result = await fetchHistory({ page, size: pageSize });
-    items.push(...result.content);
-    totalPages = result.totalPages;
-    // Phòng trường hợp server trả trang rỗng bất thường: dừng để không lặp vô hạn.
-    if (result.content.length === 0) break;
-    page += 1;
-  }
-  return items;
+  return collectHistoryPage([], 0, HISTORY_STARTING_TOTAL_PAGES, pageSize);
 }

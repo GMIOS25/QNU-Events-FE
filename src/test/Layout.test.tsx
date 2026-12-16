@@ -61,13 +61,19 @@ describe('Layout navigation', () => {
     expect(importLink).toHaveAttribute('href', '/admin/imports');
     expect(importLink.className).toContain('bg-[#E5F4FC]');
     expect(screen.getByText('Không gian quản trị hệ thống')).toBeInTheDocument();
+    // Tên liên kết bắt đầu bằng "Sự kiện": khớp "Sự kiện", "Sự kiện của tôi"; không khớp "Lịch sự kiện".
+    // https://regex101.com/?flavor=javascript&regex=%5ES%E1%BB%B1%20ki%E1%BB%87n&flags=m&testString=S%E1%BB%B1%20ki%E1%BB%87n%0AS%E1%BB%B1%20ki%E1%BB%87n%20c%E1%BB%A7a%20t%C3%B4i%0AL%E1%BB%8Bch%20s%E1%BB%B1%20ki%E1%BB%87n
     expect(screen.queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    // Chứa "QNU Events" không phân biệt hoa thường: khớp "QNU Events Quản lý sự kiện & điểm danh", "qnu events"; không khớp "QNU Sự kiện".
+    // https://regex101.com/?flavor=javascript&regex=QNU%20Events&flags=i&testString=QNU%20Events%20Qu%E1%BA%A3n%20l%C3%BD%20s%E1%BB%B1%20ki%E1%BB%87n%20%26%20%C4%91i%E1%BB%83m%20danh%0Aqnu%20events%0AQNU%20S%E1%BB%B1%20ki%E1%BB%87n
     expect(screen.getByRole('link', { name: /QNU Events/i })).toHaveAttribute('href', '/admin/assignments');
   });
 
   it('hides the assignment and import links from students', () => {
     renderLayout();
 
+    // Chứa "Phân công BCS": khớp "Phân công BCS / CVHT"; không khớp "Nhập dữ liệu".
+    // https://regex101.com/?flavor=javascript&regex=Ph%C3%A2n%20c%C3%B4ng%20BCS&flags=&testString=Ph%C3%A2n%20c%C3%B4ng%20BCS%20%2F%20CVHT%0ANh%E1%BA%ADp%20d%E1%BB%AF%20li%E1%BB%87u
     expect(screen.queryByRole('link', { name: /Phân công BCS/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Nhập dữ liệu' })).not.toBeInTheDocument();
     expect(screen.getByText('Không gian sinh viên')).toBeInTheDocument();
@@ -77,6 +83,8 @@ describe('Layout navigation', () => {
     setUserRoles(['EVENT_OWNER']);
     renderLayout();
 
+    // Chứa "Phân công BCS": khớp "Phân công BCS / CVHT"; không khớp "Nhập dữ liệu".
+    // https://regex101.com/?flavor=javascript&regex=Ph%C3%A2n%20c%C3%B4ng%20BCS&flags=&testString=Ph%C3%A2n%20c%C3%B4ng%20BCS%20%2F%20CVHT%0ANh%E1%BA%ADp%20d%E1%BB%AF%20li%E1%BB%87u
     expect(screen.queryByRole('link', { name: /Phân công BCS/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Nhập dữ liệu' })).not.toBeInTheDocument();
     expect(screen.getByText('Không gian tổ chức sự kiện')).toBeInTheDocument();
@@ -91,6 +99,18 @@ describe('Layout navigation', () => {
     expect(screen.getByRole('link', { name: 'Nhập dữ liệu' })).toBeInTheDocument();
     expect(document.querySelector('.lucide-graduation-cap')).toBeInTheDocument();
     expect(document.querySelector('.lucide-shield-check')).not.toBeInTheDocument();
+  });
+
+  it.each<[UserInfo['roles'], string]>([
+    [['CLASS_REPRESENTATIVE'], 'Không gian ban cán sự'],
+    [['STUDENT', 'CLASS_REPRESENTATIVE'], 'Không gian ban cán sự'],
+    [['CLASS_REPRESENTATIVE', 'SYSTEM_ADMIN'], 'Không gian ban cán sự'],
+    [['STUDENT', 'EVENT_OWNER'], 'Không gian tổ chức sự kiện'],
+  ])('names the workspace of an account with roles %s "%s"', (roles, title) => {
+    setUserRoles(roles);
+    renderLayout();
+
+    expect(screen.getByText(title)).toBeInTheDocument();
   });
 
   it('[QE-159] gives a dual CVHT + EVENT_OWNER account separate mobile links to both appeal queues', () => {
@@ -113,6 +133,8 @@ describe('Layout navigation', () => {
     const hrefs = Array.from(mobileNav.querySelectorAll('a')).map((a) => a.getAttribute('href'));
     expect(hrefs).toContain('/advisor/appeals');
     expect(hrefs).not.toContain('/owner/appeals');
+    // Chứa "QNU Events" không phân biệt hoa thường: khớp "QNU Events Quản lý sự kiện & điểm danh", "qnu events"; không khớp "QNU Sự kiện".
+    // https://regex101.com/?flavor=javascript&regex=QNU%20Events&flags=i&testString=QNU%20Events%20Qu%E1%BA%A3n%20l%C3%BD%20s%E1%BB%B1%20ki%E1%BB%87n%20%26%20%C4%91i%E1%BB%83m%20danh%0Aqnu%20events%0AQNU%20S%E1%BB%B1%20ki%E1%BB%87n
     expect(screen.getByRole('link', { name: /QNU Events/i })).toHaveAttribute('href', '/advisor/appeals');
   });
 

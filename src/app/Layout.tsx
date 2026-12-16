@@ -34,6 +34,8 @@ const ROLE_LABELS: Record<string, string> = {
   SYSTEM_ADMIN: 'Quản trị hệ thống',
 };
 
+const DEFAULT_WORKSPACE_TITLE = 'Không gian sinh viên';
+
 interface SidebarContentProps {
   user: UserInfo | null;
   isOwner: boolean;
@@ -78,6 +80,14 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         : 'text-[#25435E] font-medium hover:bg-[#F3F8FC] hover:text-[#0789B7] border border-transparent'
     }`;
 
+  // Thứ tự trong mảng cũng là thứ tự ưu tiên khi tài khoản có nhiều vai trò.
+  const workspaceTitle: ReadonlyArray<readonly [isActive: boolean, label: string]> = [
+    [isOwner, 'Không gian tổ chức sự kiện'],
+    [isCvht, 'Không gian cố vấn học tập'],
+    [isBcs, 'Không gian ban cán sự'],
+    [isAdmin, 'Không gian quản trị hệ thống'],
+  ];
+
   return (
     <div className="flex flex-col h-full p-4 gap-5">
       {/* Role Badge Card */}
@@ -92,15 +102,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-[#0789B7] leading-snug">
-              {isOwner
-                ? 'Không gian tổ chức sự kiện'
-                : isCvht
-                  ? 'Không gian cố vấn học tập'
-                  : isBcs
-                    ? 'Không gian ban cán sự'
-                  : isAdmin
-                    ? 'Không gian quản trị hệ thống'
-                    : 'Không gian sinh viên'}
+              {workspaceTitle.find(([isActive]) => isActive)?.[1] ?? DEFAULT_WORKSPACE_TITLE}
             </p>
             <p className="text-xs text-[#73899B] truncate mt-0.5">
               {user?.studentCode ? `MSSV ${user.studentCode}` : user?.fullName || 'QNU Events'}
