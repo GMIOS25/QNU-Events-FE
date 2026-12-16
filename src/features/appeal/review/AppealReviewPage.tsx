@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Inbox, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Inbox, RefreshCw, ShieldOff } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { EmptyState } from '../../../components/EmptyState';
 import { fetchReviewAppeals, type AppealReviewerRole } from '../../../api/appeals';
@@ -75,9 +76,18 @@ export const AppealReviewPage: React.FC<{ role: AppealReviewerRole }> = ({ role 
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-slate-900">{copy.title}</h1>
-        <p className="text-sm text-slate-500 mt-1">{copy.subtitle}</p>
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">{copy.title}</h1>
+          <p className="text-sm text-slate-500 mt-1">{copy.subtitle}</p>
+        </div>
+        {role === 'EVENT_OWNER' && (
+          <Link to="/owner/restrictions" className="shrink-0">
+            <Button variant="outline" size="sm" icon={<ShieldOff className="w-4 h-4" />}>
+              Gỡ chế tài thủ công
+            </Button>
+          </Link>
+        )}
       </div>
 
       <div className="mb-4 flex items-center gap-3">
