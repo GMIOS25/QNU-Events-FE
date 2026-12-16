@@ -12,6 +12,8 @@ import {
 } from '../features/attendance/offline/offlineQueueDb';
 import {
   enqueueOfflineEvidenceItem,
+  enqueueOfflineQrItem,
+  MAX_OFFLINE_MULTIPART_BYTES,
   syncOfflineQueueForUser,
 } from '../features/attendance/offline/offlineSyncEngine';
 import { computeOfflineEvidencePayloadSha256 } from '../features/attendance/offline/payloadHash';
@@ -492,5 +494,90 @@ describe('Offline Evidence Blob Storage, Browser Reopen & Account Switching (QE-
     expect(remaining[0].state).toBe('PENDING_SYNC');
     expect(remaining[0].fileBlob).toBeDefined();
     expect(remaining[0].fileSizeBytes).toBe(validPng.size);
+  });
+
+  it('6. Tự động tách batch multipart <= 8 MB theo FIFO khi đồng bộ nhiều ảnh minh chứng lớn để tránh HTTP 413', async () => {
+    const createSizedPngFile = (name: string, sizeBytes: number) => {
+      const bytes = new Uint8Array(sizeBytes);
+      // Magic bytes PNG hợp lệ
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      return new File([bytes], name, { type: 'image/png' });
+    };
+
+    const mb4_5 = Math.floor(4.5 * 1024 * 1024);
+    const mb2 = 2 * 1024 * 1024;
+    expect(mb4_5 + mb4_5).toBeGreaterThan(MAX_OFFLINE_MULTIPART_BYTES);
+    expect(mb4_5 + mb2).toBeLessThanOrEqual(MAX_OFFLINE_MULTIPART_BYTES);
+
+    await enqueueOfflineQrItem({
+      userId: 'sv-user-a',
+      eventId: 'evt-ev-qe78',
+      token: 'qr1.evt-ev-qe78.100.sig',
+      clientAttemptId: 'qe78-chunk-qr-1',
+    });
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-a',
+      eventId: 'evt-ev-qe78',
+      file: createSizedPngFile('proof-1.png', mb4_5),
+      clientAttemptId: 'qe78-chunk-ev-1',
+    });
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-a',
+      eventId: 'evt-ev-qe78',
+      file: createSizedPngFile('proof-2.png', mb4_5),
+      clientAttemptId: 'qe78-chunk-ev-2',
+    });
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-a',
+      eventId: 'evt-ev-qe78',
+      file: createSizedPngFile('proof-3.png', mb2),
+      clientAttemptId: 'qe78-chunk-ev-3',
+    });
+
+    const recordedBatches: Array<{ ids: string[]; totalFileBytes: number; hasFiles: boolean }> = [];
+    const syncSpy = vi.spyOn(eventsApi, 'syncOfflineAttendance').mockImplementation(
+      async (_eventId, body, files) => {
+        const fileList = files ? Object.values(files) : [];
+        const totalFileBytes = fileList.reduce((acc, blob) => acc + blob.size, 0);
+        recordedBatches.push({
+          ids: body.items.map((item) => item.clientAttemptId),
+          totalFileBytes,
+          hasFiles: Boolean(files && Object.keys(files).length > 0),
+        });
+        return {
+          results: body.items.map((item) => ({
+            clientAttemptId: item.clientAttemptId,
+            outcome: item.method === 'EVIDENCE' ? 'PENDING' : 'ACCEPTED',
+            attendanceStatus: item.method === 'EVIDENCE' ? 'PENDING' : 'ACCEPTED',
+            isOfflineLateSync: false,
+            httpStatus: item.method === 'EVIDENCE' ? 201 : 200,
+            replayed: false,
+            evidenceId: item.method === 'EVIDENCE' ? `ev-${item.clientAttemptId}` : undefined,
+            attendanceId: item.method === 'EVIDENCE' ? undefined : `att-${item.clientAttemptId}`,
+          })),
+        };
+      }
+    );
+
+    const summary = await syncOfflineQueueForUser('sv-user-a');
+    expect(summary.attemptedCount).toBe(4);
+    expect(summary.syncedCount).toBe(4);
+    expect(summary.rejectedCount).toBe(0);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    expect(recordedBatches).toEqual([
+      { ids: ['qe78-chunk-qr-1', 'qe78-chunk-ev-1'], totalFileBytes: mb4_5, hasFiles: true },
+      { ids: ['qe78-chunk-ev-2', 'qe78-chunk-ev-3'], totalFileBytes: mb4_5 + mb2, hasFiles: true },
+    ]);
+    for (const batch of recordedBatches) {
+      expect(batch.totalFileBytes).toBeLessThanOrEqual(MAX_OFFLINE_MULTIPART_BYTES);
+    }
+
+    const after = await getOfflineQueueItemsByUser('sv-user-a');
+    expect(after).toHaveLength(4);
+    for (const item of after) {
+      expect(item.state).toBe('SYNCED');
+      expect(item.fileBlob).toBeUndefined();
+    }
   });
 });
