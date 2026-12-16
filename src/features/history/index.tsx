@@ -14,6 +14,7 @@ import { canOpenNewAppeal } from '../appeal/appealRules';
 import { evaluateCancelEligibility, mapCancelError } from '../registration/cancelRules';
 import { CancelRegistrationDialog } from '../registration/CancelRegistrationDialog';
 import { MyEvidenceDialog } from './MyEvidenceDialog';
+import { StudentRestrictionBanner } from '../restrictions/StudentRestrictionBanner';
 import {
   History,
   Award,
@@ -246,6 +247,8 @@ export const HistoryPage: React.FC = () => {
           Theo dõi các sự kiện bạn đã tham gia và điểm rèn luyện tích lũy.
         </p>
       </div>
+
+      <StudentRestrictionBanner enabled={true} context="history" className="mb-6" />
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">

@@ -22,6 +22,7 @@ import {
 import { COMMON_ACTIVITY_TYPES, type EventSummary } from './types';
 import { usePerspective } from './perspective';
 import { PerspectiveSwitch } from './PerspectiveSwitch';
+import { StudentRestrictionBanner } from '../restrictions/StudentRestrictionBanner';
 
 function getEventFooterStatus(evt: EventSummary): { label: string; className: string } {
   if (evt.myRegistrationStatus === 'REGISTERED') {
@@ -47,7 +48,8 @@ function getEventFooterStatus(evt: EventSummary): { label: string; className: st
 }
 
 export const EventsPage: React.FC = () => {
-  const { available, perspective, as, isOwnerView: isOwner, setPerspective } = usePerspective();
+  const { available, perspective, as, isOwnerView: isOwner, isStudentView, setPerspective } =
+    usePerspective();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activityType, setActivityType] = useState('ALL');
@@ -133,6 +135,8 @@ export const EventsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <StudentRestrictionBanner enabled={isStudentView} context="events" className="mb-6" />
 
       {/* Search & Filter Bar */}
       <div className="mb-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">

@@ -12,6 +12,8 @@ import {
   setOnTokenRefreshedHandler,
 } from '../../api/client';
 
+import { clearStoredRestrictionStates } from '../restrictions/restrictionStore';
+
 const TOKEN_KEY = 'qnu_events_access_token';
 const USER_KEY = 'qnu_events_user_info';
 
@@ -112,6 +114,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(USER_KEY);
     clearLegacyLocalStorageTokens();
+    clearStoredRestrictionStates();
     // Xóa dữ liệu đã cache của phiên trước (lịch sử, đăng ký...) để người đăng nhập sau
     // trên cùng thiết bị không thấy dữ liệu của người khác (UC021 A3).
     queryClient.clear();
@@ -290,6 +293,10 @@ export function useAuth() {
     throw new Error('useAuth must be used within an AuthProvider');
   }
   return context;
+}
+
+export function useOptionalAuth(): AuthContextType | null {
+  return useContext(AuthContext) ?? null;
 }
 
 export interface RequireRoleProps {
