@@ -21,6 +21,7 @@ import {
   XCircle,
   RefreshCw,
   Users,
+  CloudUpload,
 } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { formatDateTime } from '../../lib/time';
@@ -35,6 +36,16 @@ import {
 import { GeoPermissionPrompt, type GeoPermissionState } from './GeoPermissionPrompt';
 import { ImageUploader } from '../evidence/ImageUploader';
 import { PROXY_EVIDENCE_MUTATION_KEY, ProxyEvidenceUploader, type PendingProxySubmission } from '../evidence/ProxyEvidenceUploader';
+import { EventOfflineQueuePanel } from './offline/EventOfflineQueuePanel';
+import { isIndexedDbAvailable } from './offline/offlineQueueDb';
+import { enqueueOfflineGpsItem, enqueueOfflineQrItem } from './offline/offlineSyncEngine';
+import { OfflineQueueStorageError } from './offline/types';
+import {
+  hasStoredAccessToken,
+  readOnlineStatus,
+  readStoredSessionUserId,
+  useOfflineQueue,
+} from './offline/useOfflineQueue';
 
 export interface AttendanceSlotProps {
   eventId: string;
@@ -104,10 +115,27 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   const [localAttemptCount, setLocalAttemptCount] = useState<number | null>(null);
   const [localMaxAttempts, setLocalMaxAttempts] = useState<number | null>(null);
   const [localCanRetry, setLocalCanRetry] = useState<boolean | null>(null);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
+  const [isQueueingOffline, setIsQueueingOffline] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
   const isMountedRef = useRef(false);
   const gpsInFlightRef = useRef(false);
+
+  const currentUserId = readStoredSessionUserId();
+  const isAllowOfflineSync = event?.allowOfflineSync !== false;
+  const eventTitle = event?.title;
+  const offlineQueue = useOfflineQueue({
+    userId: currentUserId,
+    eventId,
+    enableAutoSync: false,
+    canSync: hasStoredAccessToken(),
+    onSyncCompleted: (summary) => {
+      if (summary.syncedCount > 0 && onCheckedIn) {
+        onCheckedIn();
+      }
+    },
+  });
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -289,15 +317,62 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     },
   });
 
+  const queueQrOffline = useCallback(
+    async (trimmedToken: string) => {
+      if (!isAllowOfflineSync) {
+        setOfflineNotice(null);
+        setCheckInError('Sự kiện này không cho phép điểm danh ngoại tuyến.');
+        return;
+      }
+      if (!currentUserId) {
+        setOfflineNotice(null);
+        setCheckInError('Không xác định được tài khoản sinh viên. Chưa lưu được lượt quét ngoại tuyến.');
+        return;
+      }
+      setIsQueueingOffline(true);
+      setOfflineNotice(null);
+      setCheckInError(null);
+      try {
+        await enqueueOfflineQrItem({
+          userId: currentUserId,
+          eventId,
+          eventTitle,
+          token: trimmedToken,
+        });
+        if (!isMountedRef.current) return;
+        setPendingQrSubmission(null);
+        setManualToken('');
+        setOfflineNotice('Đã lưu lượt quét QR vào hàng đợi ngoại tuyến — Chờ đồng bộ khi có mạng.');
+      } catch (err: unknown) {
+        if (!isMountedRef.current) return;
+        const message =
+          err instanceof OfflineQueueStorageError
+            ? err.message
+            : 'Chưa lưu được lượt quét QR vào bộ nhớ ngoại tuyến trên thiết bị.';
+        setCheckInError(message);
+      } finally {
+        if (isMountedRef.current) {
+          setIsQueueingOffline(false);
+        }
+      }
+    },
+    [currentUserId, eventId, eventTitle, isAllowOfflineSync]
+  );
+
   const submitNewQrToken = useCallback(
     (rawToken: string) => {
       const trimmed = rawToken.trim();
       if (!trimmed) return;
       setCheckInError(null);
+      setOfflineNotice(null);
       setPendingQrSubmission(null);
+      if (!readOnlineStatus()) {
+        void queueQrOffline(trimmed);
+        return;
+      }
       checkInMutation.mutate({ token: trimmed, idempotencyKey: createIdempotencyKey() });
     },
-    [checkInMutation]
+    [checkInMutation, queueQrOffline]
   );
 
   const handleRetryPendingQrCheckIn = () => {
@@ -345,10 +420,52 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     },
   });
 
+  const queueGpsOffline = useCallback(
+    async (coords: GpsCheckInRequest) => {
+      if (!isAllowOfflineSync) {
+        setOfflineNotice(null);
+        setCheckInError('Sự kiện này không cho phép điểm danh ngoại tuyến.');
+        return;
+      }
+      if (!currentUserId) {
+        setOfflineNotice(null);
+        setCheckInError('Không xác định được tài khoản sinh viên. Chưa lưu được vị trí GPS ngoại tuyến.');
+        return;
+      }
+      setIsQueueingOffline(true);
+      setOfflineNotice(null);
+      setCheckInError(null);
+      try {
+        await enqueueOfflineGpsItem({
+          userId: currentUserId,
+          eventId,
+          eventTitle,
+          coords,
+        });
+        if (!isMountedRef.current) return;
+        setPendingGpsSubmission(null);
+        setOfflineNotice('Đã lưu vị trí GPS vào hàng đợi ngoại tuyến — Chờ đồng bộ khi có mạng.');
+      } catch (err: unknown) {
+        if (!isMountedRef.current) return;
+        const message =
+          err instanceof OfflineQueueStorageError
+            ? err.message
+            : 'Chưa lưu được vị trí GPS vào bộ nhớ ngoại tuyến trên thiết bị.';
+        setCheckInError(message);
+      } finally {
+        if (isMountedRef.current) {
+          setIsQueueingOffline(false);
+        }
+      }
+    },
+    [currentUserId, eventId, eventTitle, isAllowOfflineSync]
+  );
+
   const handleGpsCheckIn = async () => {
     if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured) return;
     gpsInFlightRef.current = true;
     setCheckInError(null);
+    setOfflineNotice(null);
     setIsLocating(true);
     let coords: GpsCheckInRequest;
     try {
@@ -370,6 +487,14 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
     setLastPosition(coords);
     setPendingGpsSubmission(null);
     setIsLocating(false);
+    if (!readOnlineStatus()) {
+      try {
+        await queueGpsOffline(coords);
+      } finally {
+        gpsInFlightRef.current = false;
+      }
+      return;
+    }
     gpsCheckInMutation.mutate({ payload: coords, idempotencyKey: createIdempotencyKey() });
   };
 
@@ -414,7 +539,7 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
   }, [isGpsMethod, isEvidenceMethod, isScannerOpen]);
 
   const isAttendanceOpen = event?.attendanceOpen ?? false;
-  const isPending = checkInMutation.isPending || gpsCheckInMutation.isPending || isLocating;
+  const isPending = checkInMutation.isPending || gpsCheckInMutation.isPending || isLocating || isQueueingOffline;
   const isActionDisabled = isPending || isLimitReached || !isAttendanceOpen;
   const isQrRetryDisabled = isPending;
   const isGpsRetryDisabled = isPending || !isGpsConfigured;
@@ -504,6 +629,29 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
       {errorMessage && (
         <div className="mb-4">
           <ErrorBanner message={errorMessage} onDismiss={() => setCheckInError(null)} />
+        </div>
+      )}
+
+      {offlineNotice && (
+        <div
+          role="status"
+          data-testid="offline-saved-notice"
+          className="mb-4 bg-sky-50 border border-sky-200 text-sky-900 rounded-lg p-3 text-xs sm:text-sm flex items-start gap-2.5"
+        >
+          <CloudUpload className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{offlineNotice}</span>
+        </div>
+      )}
+
+      {offlineQueue.items.length > 0 && (
+        <div className="mb-4">
+          <EventOfflineQueuePanel
+            items={offlineQueue.items}
+            isOnline={offlineQueue.isOnline}
+            isSyncing={offlineQueue.isSyncing}
+            onSyncNow={() => void offlineQueue.syncNow()}
+            onDismissItem={(id) => void offlineQueue.dismissItem(id)}
+          />
         </div>
       )}
 
@@ -622,6 +770,8 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
               {!isPendingEvidence && (
                 <ImageUploader
                   eventId={eventId}
+                  eventTitle={event?.title}
+                  allowOfflineSync={isAllowOfflineSync}
                   disabled={!isEvidenceWindowOpen || isLoadingMyAttendance}
                   onSubmitted={(res) => {
                     setLocalPendingEvidence({
@@ -672,6 +822,17 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
                     >
                       {isLocating ? 'Đang lấy vị trí mới...' : 'Lấy vị trí mới'}
                     </Button>
+                    {isAllowOfflineSync && currentUserId && isIndexedDbAvailable() && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        icon={<CloudUpload className="w-4 h-4" />}
+                        onClick={() => void queueGpsOffline(pendingGpsSubmission.payload)}
+                        disabled={isPending}
+                      >
+                        Lưu chờ đồng bộ
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <Button
@@ -728,16 +889,29 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                 {pendingQrSubmission && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    icon={<RefreshCw className="w-4 h-4" />}
-                    onClick={handleRetryPendingQrCheckIn}
-                    disabled={isQrRetryDisabled}
-                    loading={checkInMutation.isPending}
-                  >
-                    {checkInMutation.isPending ? 'Đang gửi lại...' : 'Gửi lại yêu cầu trước'}
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      icon={<RefreshCw className="w-4 h-4" />}
+                      onClick={handleRetryPendingQrCheckIn}
+                      disabled={isQrRetryDisabled}
+                      loading={checkInMutation.isPending}
+                    >
+                      {checkInMutation.isPending ? 'Đang gửi lại...' : 'Gửi lại yêu cầu trước'}
+                    </Button>
+                    {isAllowOfflineSync && currentUserId && isIndexedDbAvailable() && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        icon={<CloudUpload className="w-4 h-4" />}
+                        onClick={() => void queueQrOffline(pendingQrSubmission.token)}
+                        disabled={isPending}
+                      >
+                        Lưu chờ đồng bộ
+                      </Button>
+                    )}
+                  </>
                 )}
 
                 <Button
@@ -814,6 +988,8 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
               {(isLimitReached || !isAttendanceOpen || showFallbackEvidence) && (
                 <ImageUploader
                   eventId={eventId}
+                  eventTitle={event?.title}
+                  allowOfflineSync={isAllowOfflineSync}
                   disabled={isLoadingMyAttendance}
                   onSubmitted={(res) => {
                     setLocalPendingEvidence({

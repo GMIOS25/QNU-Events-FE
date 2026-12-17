@@ -1,11 +1,15 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Upload, Image as ImageIcon, X, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Upload, Image as ImageIcon, X, ShieldCheck, RefreshCw, CloudUpload } from 'lucide-react';
 import { ApiErrorException } from '../../api/client';
 import { submitEvidence } from '../../api/events';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { createIdempotencyKey } from '../../lib/idempotency';
+import { isIndexedDbAvailable } from '../attendance/offline/offlineQueueDb';
+import { enqueueOfflineEvidenceItem } from '../attendance/offline/offlineSyncEngine';
+import { OfflineQueueStorageError } from '../attendance/offline/types';
+import { readOnlineStatus, readStoredSessionUserId } from '../attendance/offline/useOfflineQueue';
 import type { EvidenceCheckInResponse } from '../events/types';
 
 export const MAX_EVIDENCE_FILE_BYTES_EXCLUSIVE = 5 * 1024 * 1024;
@@ -18,6 +22,8 @@ interface PendingEvidenceSubmission {
 
 export interface ImageUploaderProps {
   eventId: string;
+  eventTitle?: string;
+  allowOfflineSync?: boolean;
   disabled?: boolean;
   onSubmitted?: (response: EvidenceCheckInResponse) => void;
 }
@@ -74,6 +80,8 @@ export async function validateEvidenceFileClient(file: File): Promise<string | n
 
 export const ImageUploader: React.FC<ImageUploaderProps> = ({
   eventId,
+  eventTitle,
+  allowOfflineSync = true,
   disabled = false,
   onSubmitted,
 }) => {
@@ -88,9 +96,12 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   const selectionSeqRef = useRef(0);
   const isMountedRef = useRef(true);
   const [isValidatingFile, setIsValidatingFile] = useState(false);
+  const [isQueueingOffline, setIsQueueingOffline] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [offlineSavedNotice, setOfflineSavedNotice] = useState<string | null>(null);
   const [pendingSubmission, setPendingSubmission] = useState<PendingEvidenceSubmission | null>(null);
+  const currentUserId = readStoredSessionUserId();
 
   const replacePreviewUrl = (nextFile: File | null) => {
     if (previewUrlRef.current && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
@@ -222,9 +233,55 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     }
   };
 
-  const handleRetryPrevious = () => {
-    if (disabled || isValidatingFile || uploadMutation.isPending || !pendingSubmission) return;
+  const queueEvidenceOffline = async (file: File) => {
+    if (!allowOfflineSync) {
+      setOfflineSavedNotice(null);
+      setSubmitError('Sự kiện này không cho phép lưu minh chứng ngoại tuyến.');
+      return;
+    }
+    if (!currentUserId) {
+      setOfflineSavedNotice(null);
+      setSubmitError('Không xác định được tài khoản sinh viên. Chưa lưu được ảnh minh chứng ngoại tuyến.');
+      return;
+    }
+    setIsQueueingOffline(true);
     setSubmitError(null);
+    setOfflineSavedNotice(null);
+    try {
+      await enqueueOfflineEvidenceItem({
+        userId: currentUserId,
+        eventId,
+        eventTitle,
+        file,
+      });
+      if (!isMountedRef.current) return;
+      setPendingSubmission(null);
+      setSelectedFile(null);
+      replacePreviewUrl(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      setOfflineSavedNotice(
+        'Đã lưu ảnh minh chứng vào hàng đợi ngoại tuyến — Chờ đồng bộ để gửi Ban cán sự duyệt.'
+      );
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      const msg =
+        err instanceof OfflineQueueStorageError
+          ? err.message
+          : 'Chưa lưu được ảnh minh chứng vào bộ nhớ ngoại tuyến trên thiết bị.';
+      setSubmitError(msg);
+    } finally {
+      if (isMountedRef.current) {
+        setIsQueueingOffline(false);
+      }
+    }
+  };
+
+  const handleRetryPrevious = () => {
+    if (disabled || isValidatingFile || isQueueingOffline || uploadMutation.isPending || !pendingSubmission) return;
+    setSubmitError(null);
+    setOfflineSavedNotice(null);
     uploadMutation.mutate(pendingSubmission);
   };
 
@@ -234,8 +291,13 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       handleRetryPrevious();
       return;
     }
-    if (disabled || isValidatingFile || uploadMutation.isPending || !selectedFile) return;
+    if (disabled || isValidatingFile || isQueueingOffline || uploadMutation.isPending || !selectedFile) return;
     setSubmitError(null);
+    setOfflineSavedNotice(null);
+    if (!readOnlineStatus()) {
+      void queueEvidenceOffline(selectedFile);
+      return;
+    }
     uploadMutation.mutate({
       file: selectedFile,
       idempotencyKey: createIdempotencyKey(),
@@ -255,6 +317,17 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
       {submitError && (
         <ErrorBanner message={submitError} onDismiss={() => setSubmitError(null)} />
+      )}
+
+      {offlineSavedNotice && (
+        <div
+          role="status"
+          data-testid="evidence-offline-saved-notice"
+          className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-sky-900 flex items-start gap-2"
+        >
+          <CloudUpload className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{offlineSavedNotice}</span>
+        </div>
       )}
 
       <div>
@@ -334,29 +407,45 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
       <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
         {pendingSubmission ? (
-          <Button
-            type="button"
-            variant="primary"
-            onClick={handleRetryPrevious}
-            disabled={disabled || isValidatingFile || uploadMutation.isPending}
-            loading={uploadMutation.isPending}
-            icon={<RefreshCw className="w-4 h-4" />}
-          >
-            {uploadMutation.isPending ? 'Đang gửi lại...' : 'Gửi lại yêu cầu trước'}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleRetryPrevious}
+              disabled={disabled || isValidatingFile || isQueueingOffline || uploadMutation.isPending}
+              loading={uploadMutation.isPending}
+              icon={<RefreshCw className="w-4 h-4" />}
+            >
+              {uploadMutation.isPending ? 'Đang gửi lại...' : 'Gửi lại yêu cầu trước'}
+            </Button>
+            {allowOfflineSync && currentUserId && isIndexedDbAvailable() && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => void queueEvidenceOffline(pendingSubmission.file)}
+                disabled={disabled || isValidatingFile || isQueueingOffline || uploadMutation.isPending}
+                loading={isQueueingOffline}
+                icon={<CloudUpload className="w-4 h-4" />}
+              >
+                Lưu chờ đồng bộ
+              </Button>
+            )}
+          </>
         ) : (
           <Button
             type="submit"
             variant="primary"
-            disabled={disabled || isValidatingFile || !selectedFile || uploadMutation.isPending}
-            loading={uploadMutation.isPending || isValidatingFile}
+            disabled={disabled || isValidatingFile || isQueueingOffline || !selectedFile || uploadMutation.isPending}
+            loading={uploadMutation.isPending || isValidatingFile || isQueueingOffline}
             icon={<Upload className="w-4 h-4" />}
           >
             {isValidatingFile
               ? 'Đang kiểm tra ảnh...'
-              : uploadMutation.isPending
-                ? 'Đang tải lên...'
-                : 'Nộp ảnh minh chứng'}
+              : isQueueingOffline
+                ? 'Đang lưu ngoại tuyến...'
+                : uploadMutation.isPending
+                  ? 'Đang tải lên...'
+                  : 'Nộp ảnh minh chứng'}
           </Button>
         )}
       </div>
