@@ -28,6 +28,8 @@ import type {
   EventPerspective,
   CalendarQuery,
   CalendarEventItem,
+  EventParticipantsQuery,
+  EventParticipantsPage,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -58,6 +60,21 @@ export async function fetchCalendar(params: CalendarQuery): Promise<CalendarEven
   if (params.as) query.set('as', params.as);
 
   return apiClient<CalendarEventItem[]>(`/api/v1/events/calendar?${query.toString()}`);
+}
+
+export async function fetchEventParticipants(
+  eventId: string,
+  params: EventParticipantsQuery
+): Promise<EventParticipantsPage> {
+  const query = new URLSearchParams();
+  query.set('page', String(params.page));
+  query.set('size', String(params.size));
+  if (params.status) query.set('status', params.status);
+  if (params.attendance) query.set('attendance', params.attendance);
+  const keyword = params.q?.trim();
+  if (keyword) query.set('q', keyword);
+
+  return apiClient<EventParticipantsPage>(`/api/v1/events/${eventId}/participants?${query.toString()}`);
 }
 
 export async function createEvent(data: EventUpsert): Promise<EventDetail> {

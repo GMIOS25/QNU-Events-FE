@@ -112,6 +112,25 @@ test.describe('Owner Flow', () => {
       });
     });
 
+    // [QE-75] Trang mã QR hỏi thêm danh sách người tham gia ngay khi mở.
+    const HTTP_OK = 200;
+    const PAGE_SIZE = 20;
+    const REGISTERED = 45;
+    await page.route('**/api/v1/events/evt-999/participants*', async (route) => {
+      await route.fulfill({
+        status: HTTP_OK,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          content: [],
+          totalElements: 0,
+          totalPages: 0,
+          size: PAGE_SIZE,
+          number: 0,
+          counters: { registered: REGISTERED, waitingList: 0, checkedIn: 0, pendingEvidence: 0 },
+        }),
+      });
+    });
+
     await page.goto('/events/evt-999/qr');
     await expect(page.locator('h1')).toContainText(/Ngày hội Việc làm QNU 2026/i);
     await expect(page.getByText(/Epoch #12345/i)).toBeVisible();
