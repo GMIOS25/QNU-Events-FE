@@ -157,8 +157,64 @@ describe('offlineQueueDb & payloadHash (QE-33 / QE-196)', () => {
     const gpsHashB = await computeOfflineGpsPayloadSha256('evt-1', 0.0, 109.2183, 15, '2026-12-10T09:00:00.000Z');
     expect(gpsHashA).toBe(gpsHashB);
 
+    // Test vector dùng chung FE–BE tại các mốc nhị phân biên .005 (review PR #116 / #51)
+    const sharedEventId = '11111111-1111-1111-1111-111111111111';
+    const expectedParitySha = '852c265bfe030575fb2da38ab031ee373bb7272c452786d68dcda5d17f645aaf';
+    const rawBoundaryHash = await computeOfflineGpsPayloadSha256(
+      sharedEventId,
+      13.7589005,
+      109.2183005,
+      1.005,
+      '2026-12-10T09:00:00Z'
+    );
+    const quantizedBoundaryHash = await computeOfflineGpsPayloadSha256(
+      sharedEventId,
+      13.7589,
+      109.2183,
+      1.0,
+      '2026-12-10T09:00:00Z'
+    );
+    expect(rawBoundaryHash).toBe(expectedParitySha);
+    expect(quantizedBoundaryHash).toBe(expectedParitySha);
+
+    const tinyNegHash = await computeOfflineGpsPayloadSha256(sharedEventId, -0.0000001, -0.0, 0.0, '2026-12-10T09:00:00Z');
+    const zeroHash = await computeOfflineGpsPayloadSha256(sharedEventId, 0.0, 0.0, 0.0, '2026-12-10T09:00:00Z');
+    expect(tinyNegHash).toBe(zeroHash);
+
+    const savedGps = await enqueueOfflineGpsItem({
+      userId: 'sv-user-A',
+      eventId: sharedEventId,
+      coords: { latitude: 13.7589005, longitude: 109.2183005, accuracyMeters: 1.005 },
+      clientAttemptId: 'attempt-gps-parity',
+      capturedAt: '2026-12-10T09:00:00Z',
+    });
+    expect(savedGps.latitude).toBe(13.7589);
+    expect(savedGps.longitude).toBe(109.2183);
+    expect(savedGps.accuracyMeters).toBe(1);
+    expect(savedGps.payloadSha256).toBe(expectedParitySha);
+
     const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' });
     const evHash = await computeOfflineEvidencePayloadSha256(blob);
     expect(evHash).toBe('9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a');
+  });
+
+  it('6. updateOfflineQueueItemForUser reject Promise sạch bằng OfflineQueueStorageError khi cố đổi userId', async () => {
+    await enqueueOfflineQrItem({
+      userId: 'sv-user-A',
+      eventId: 'evt-owner-check',
+      token: 'qr1.evt-owner-check.1.sig',
+      clientAttemptId: 'attempt-owner-1',
+    });
+
+    await expect(
+      updateOfflineQueueItemForUser('sv-user-A', 'attempt-owner-1', (cur) => ({
+        ...cur,
+        userId: 'sv-user-B',
+      }))
+    ).rejects.toBeInstanceOf(OfflineQueueStorageError);
+
+    const itemsA = await getOfflineQueueItemsByUser('sv-user-A');
+    expect(itemsA).toHaveLength(1);
+    expect(itemsA[0].userId).toBe('sv-user-A');
   });
 });

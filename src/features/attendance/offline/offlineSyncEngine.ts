@@ -15,12 +15,59 @@ import {
   computeOfflineEvidencePayloadSha256,
   computeOfflineGpsPayloadSha256,
   computeOfflineQrPayloadSha256,
+  quantizeDecimal,
 } from './payloadHash';
 import type { OfflineQueueItem, OfflineSyncRunSummary } from './types';
 
 export const MAX_OFFLINE_SYNC_BATCH_SIZE = 20;
+/**
+ * Trần tổng dung lượng tệp mỗi batch multipart (8 MiB < trần 12 MB của Spring multipart)
+ * để tránh lỗi vượt giới hạn tải lên làm từ chối oan cả lô khi đồng bộ nhiều ảnh minh chứng.
+ */
+export const MAX_OFFLINE_MULTIPART_BYTES = 8 * 1024 * 1024;
 
 const inFlightByUser = new Map<string, Promise<OfflineSyncRunSummary>>();
+
+/**
+ * Tách danh sách mục hàng đợi của cùng một sự kiện thành các batch giữ nguyên thứ tự FIFO:
+ * - Giữ nguyên khả năng gửi batch hỗn hợp (QR/GPS + EVIDENCE) khi tổng dung lượng ảnh còn nằm trong ngưỡng an toàn.
+ * - Giới hạn số lượng <= {@code MAX_OFFLINE_SYNC_BATCH_SIZE} và tổng dung lượng tệp <= {@code MAX_OFFLINE_MULTIPART_BYTES},
+ *   đồng thời cô lập tệp vượt ngưỡng để không làm ảnh hưởng các mục khác.
+ */
+export function buildOfflineSyncChunks(items: OfflineQueueItem[]): OfflineQueueItem[][] {
+  const chunks: OfflineQueueItem[][] = [];
+  let currentChunk: OfflineQueueItem[] = [];
+  let currentBytes = 0;
+
+  const flush = () => {
+    if (currentChunk.length > 0) {
+      chunks.push(currentChunk);
+      currentChunk = [];
+      currentBytes = 0;
+    }
+  };
+
+  for (const item of items) {
+    const itemBytes = item.method === 'EVIDENCE' ? (item.fileBlob?.size ?? item.fileSizeBytes ?? 0) : 0;
+
+    if (currentChunk.length > 0) {
+      const countExceeded = currentChunk.length >= MAX_OFFLINE_SYNC_BATCH_SIZE;
+      const bytesExceeded =
+        (itemBytes > 0 && currentBytes + itemBytes > MAX_OFFLINE_MULTIPART_BYTES) ||
+        currentBytes > MAX_OFFLINE_MULTIPART_BYTES;
+
+      if (countExceeded || bytesExceeded) {
+        flush();
+      }
+    }
+
+    currentChunk.push(item);
+    currentBytes += itemBytes;
+  }
+
+  flush();
+  return chunks;
+}
 
 export function mapOfflineReasonCodeToMessage(
   reasonCode?: string | null,
@@ -47,6 +94,8 @@ export function mapOfflineReasonCodeToMessage(
       return 'Sự kiện chưa được cấu hình tọa độ GPS.';
     case 'INVALID_EVIDENCE_FILE':
       return 'Ảnh minh chứng không hợp lệ (chỉ chấp nhận JPEG/PNG dưới 5 MB).';
+    case 'FILE_TOO_LARGE':
+      return 'Tổng dung lượng ảnh tải lên vượt giới hạn cho phép của máy chủ.';
     case 'ALREADY_CHECKED_IN':
       return 'Bạn đã có bản ghi điểm danh hợp lệ cho sự kiện này rồi.';
     case 'ATTEMPT_LIMIT_REACHED':
@@ -105,11 +154,15 @@ export async function enqueueOfflineGpsItem(params: {
 }): Promise<OfflineQueueItem> {
   const capturedAt = params.capturedAt ?? new Date().toISOString();
   const clientAttemptId = params.clientAttemptId ?? createIdempotencyKey();
+  // Lượng tử hóa trước khi lưu IndexedDB / băm SHA-256 / gửi JSON để đồng bộ 100% với BE
+  const latitude = quantizeDecimal(params.coords.latitude, 6);
+  const longitude = quantizeDecimal(params.coords.longitude, 6);
+  const accuracyMeters = quantizeDecimal(params.coords.accuracyMeters, 2);
   const payloadSha256 = await computeOfflineGpsPayloadSha256(
     params.eventId,
-    params.coords.latitude,
-    params.coords.longitude,
-    params.coords.accuracyMeters,
+    latitude,
+    longitude,
+    accuracyMeters,
     capturedAt
   );
 
@@ -122,9 +175,9 @@ export async function enqueueOfflineGpsItem(params: {
     capturedAt,
     createdAt: new Date().toISOString(),
     payloadSha256,
-    latitude: params.coords.latitude,
-    longitude: params.coords.longitude,
-    accuracyMeters: params.coords.accuracyMeters,
+    latitude,
+    longitude,
+    accuracyMeters,
     state: 'PENDING_SYNC',
     retryCount: 0,
   };
@@ -184,9 +237,9 @@ function buildRequestItem(
       payloadSha256: item.payloadSha256,
       method: 'OFFLINE_GPS',
       capturedAt: item.capturedAt,
-      latitude: item.latitude,
-      longitude: item.longitude,
-      accuracyMeters: item.accuracyMeters,
+      latitude: item.latitude !== undefined ? quantizeDecimal(item.latitude, 6) : undefined,
+      longitude: item.longitude !== undefined ? quantizeDecimal(item.longitude, 6) : undefined,
+      accuracyMeters: item.accuracyMeters !== undefined ? quantizeDecimal(item.accuracyMeters, 2) : undefined,
     };
   }
   const fileRef = `file_${item.clientAttemptId}`;
@@ -241,6 +294,8 @@ async function applyServerItemResult(
     isOfflineLateSync: result.isOfflineLateSync,
     lastAttemptAt: nowIso,
     retryCount: current.retryCount + 1,
+    // Giải phóng Blob ảnh khi đã kết thúc REJECTED để tiết kiệm dung lượng IndexedDB
+    fileBlob: undefined,
   }));
   return 'rejected';
 }
@@ -288,13 +343,16 @@ async function runSyncForUserInternal(
       continue;
     }
 
-    for (let offset = 0; offset < eventItems.length; offset += MAX_OFFLINE_SYNC_BATCH_SIZE) {
+    const chunks = buildOfflineSyncChunks(eventItems);
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
       if (summary.stoppedByAuth) {
-        summary.deferredCount += eventItems.length - offset;
+        for (let rem = chunkIndex; rem < chunks.length; rem += 1) {
+          summary.deferredCount += chunks[rem].length;
+        }
         break;
       }
 
-      const chunk = eventItems.slice(offset, offset + MAX_OFFLINE_SYNC_BATCH_SIZE);
+      const chunk = chunks[chunkIndex];
       const attemptTimeIso = new Date().toISOString();
 
       for (const item of chunk) {
@@ -370,6 +428,7 @@ async function runSyncForUserInternal(
                 errorMessage: message,
                 lastAttemptAt: nowIso,
                 retryCount: current.retryCount + 1,
+                fileBlob: undefined,
               }));
             }
             summary.rejectedCount += chunk.length;

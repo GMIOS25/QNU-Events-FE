@@ -13,9 +13,11 @@ import {
   enqueueOfflineEvidenceItem,
   enqueueOfflineGpsItem,
   enqueueOfflineQrItem,
+  MAX_OFFLINE_MULTIPART_BYTES,
   syncOfflineQueueForUser,
 } from '../features/attendance/offline/offlineSyncEngine';
 import { AUTO_SYNC_RECONNECT_DELAY_MS } from '../features/attendance/offline/useOfflineQueue';
+import { ImageUploader } from '../features/evidence/ImageUploader';
 import type { EventDetail } from '../features/events/types';
 import type { UserInfo } from '../features/auth/types';
 import { createMockIndexedDb, type MockIndexedDbController } from './helpers/mockIndexedDb';
@@ -375,5 +377,143 @@ describe('Offline Sync Engine, OfflineQueueBar & AttendanceSlot Offline Flows (Q
       expect(screen.getAllByRole('alert').some((el) => /không cho phép điểm danh ngoại tuyến/i.test(el.textContent || ''))).toBe(true);
     });
     unmount();
+  });
+
+  it('5. Tách batch multipart <= 8 MiB khi có nhiều ảnh lớn (tránh vượt trần 12 MB của BE) và giải phóng fileBlob khi REJECTED', async () => {
+    const createSizedPngFile = (name: string, sizeBytes: number) => {
+      const bytes = new Uint8Array(sizeBytes);
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      return new File([bytes], name, { type: 'image/png' });
+    };
+
+    const mb4_5 = Math.floor(4.5 * 1024 * 1024);
+    const mb2 = 2 * 1024 * 1024;
+    expect(mb4_5 + mb4_5).toBeGreaterThan(MAX_OFFLINE_MULTIPART_BYTES);
+    expect(mb4_5 + mb2).toBeLessThanOrEqual(MAX_OFFLINE_MULTIPART_BYTES);
+
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-1',
+      eventId: 'evt-big-mp',
+      file: createSizedPngFile('ev1.png', mb4_5),
+      clientAttemptId: 'big-ev-1',
+    });
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-1',
+      eventId: 'evt-big-mp',
+      file: createSizedPngFile('ev2.png', mb4_5),
+      clientAttemptId: 'big-ev-2',
+    });
+    await enqueueOfflineEvidenceItem({
+      userId: 'sv-user-1',
+      eventId: 'evt-big-mp',
+      file: createSizedPngFile('ev3.png', mb2),
+      clientAttemptId: 'big-ev-3',
+    });
+
+    const batches: Array<{ ids: string[]; totalBytes: number }> = [];
+    const syncSpy = vi.spyOn(eventsApi, 'syncOfflineAttendance').mockImplementation(
+      async (_eventId, body, files) => {
+        const totalBytes = Object.values(files ?? {}).reduce((sum, blob) => sum + blob.size, 0);
+        batches.push({ ids: body.items.map((i) => i.clientAttemptId), totalBytes });
+        return {
+          results: body.items.map((item) =>
+            item.clientAttemptId === 'big-ev-3'
+              ? {
+                  clientAttemptId: item.clientAttemptId,
+                  outcome: 'REJECTED' as const,
+                  attendanceStatus: 'NOT_CHECKED_IN' as const,
+                  reasonCode: 'INVALID_EVIDENCE_FILE',
+                  isOfflineLateSync: false,
+                  httpStatus: 422,
+                  replayed: false,
+                }
+              : {
+                  clientAttemptId: item.clientAttemptId,
+                  outcome: 'PENDING' as const,
+                  attendanceStatus: 'PENDING' as const,
+                  isOfflineLateSync: false,
+                  httpStatus: 201,
+                  replayed: false,
+                  evidenceId: `ev-${item.clientAttemptId}`,
+                }
+          ),
+        };
+      }
+    );
+
+    const summary = await syncOfflineQueueForUser('sv-user-1');
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+    expect(batches).toEqual([
+      { ids: ['big-ev-1'], totalBytes: mb4_5 },
+      { ids: ['big-ev-2', 'big-ev-3'], totalBytes: mb4_5 + mb2 },
+    ]);
+    for (const batch of batches) {
+      expect(batch.totalBytes).toBeLessThanOrEqual(MAX_OFFLINE_MULTIPART_BYTES);
+    }
+    expect(summary.syncedCount).toBe(2);
+    expect(summary.rejectedCount).toBe(1);
+
+    // Cả SYNCED lẫn REJECTED đều đã giải phóng fileBlob để tiết kiệm dung lượng IndexedDB
+    const stored = await getOfflineQueueItemsByUser('sv-user-1');
+    expect(stored).toHaveLength(3);
+    for (const item of stored) {
+      expect(item.fileBlob).toBeUndefined();
+    }
+  });
+
+  it('6. ImageUploader lưu tạm ảnh minh chứng khi offline và lỗi 5xx / lỗi mạng giữ nguyên PENDING_SYNC kèm fileBlob', async () => {
+    setBrowserOnline(false);
+    sessionStorage.setItem(
+      'qnu_events_user_info',
+      JSON.stringify({ id: 'sv-user-1', loginId: 'sv001', fullName: 'Huỳnh Hữu Đan', roles: ['STUDENT'] })
+    );
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const validPng = new File([pngBytes], 'offline-proof.png', { type: 'image/png' });
+
+    const { unmount } = renderWithQuery(
+      <ImageUploader eventId="evt-ev-off" eventTitle="Sự kiện minh chứng" allowOfflineSync />
+    );
+
+    fireEvent.change(screen.getByTestId('evidence-file-input'), { target: { files: [validPng] } });
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-preview-card')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Nộp ảnh minh chứng/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('evidence-offline-saved-notice')).toHaveTextContent(/Chờ đồng bộ/i);
+    });
+    unmount();
+
+    const queued = await getOfflineQueueItemsByUser('sv-user-1');
+    expect(queued).toHaveLength(1);
+    expect(queued[0].method).toBe('EVIDENCE');
+    expect(queued[0].state).toBe('PENDING_SYNC');
+    expect(queued[0].fileBlob).toBeDefined();
+
+    // Khi đồng bộ gặp lỗi 503 và sau đó lỗi mạng -> vẫn giữ nguyên PENDING_SYNC & fileBlob, tăng retryCount
+    setBrowserOnline(true);
+    vi.spyOn(eventsApi, 'syncOfflineAttendance')
+      .mockRejectedValueOnce(new ApiErrorException(503, { code: 'SERVICE_UNAVAILABLE', message: 'Bảo trì' }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const run5xx = await syncOfflineQueueForUser('sv-user-1');
+    expect(run5xx.deferredCount).toBe(1);
+    expect(run5xx.rejectedCount).toBe(0);
+
+    const after5xx = await getOfflineQueueItemsByUser('sv-user-1');
+    expect(after5xx[0].state).toBe('PENDING_SYNC');
+    expect(after5xx[0].retryCount).toBe(1);
+    expect(after5xx[0].fileBlob).toBeDefined();
+
+    const runNet = await syncOfflineQueueForUser('sv-user-1');
+    expect(runNet.deferredCount).toBe(1);
+    const afterNet = await getOfflineQueueItemsByUser('sv-user-1');
+    expect(afterNet[0].state).toBe('PENDING_SYNC');
+    expect(afterNet[0].retryCount).toBe(2);
+    expect(afterNet[0].fileBlob).toBeDefined();
+
+    sessionStorage.removeItem('qnu_events_user_info');
   });
 });

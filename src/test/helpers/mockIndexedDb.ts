@@ -96,6 +96,13 @@ export function createMockIndexedDb(): MockIndexedDbController {
           oncomplete: null,
           onerror: null,
           onabort: null,
+          abort: () => {
+            if (failed) return;
+            failed = true;
+            if (typeof tx.onabort === 'function') {
+              (tx.onabort as () => void)();
+            }
+          },
         };
 
         const maybeComplete = () => {

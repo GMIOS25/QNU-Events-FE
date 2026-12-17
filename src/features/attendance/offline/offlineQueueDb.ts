@@ -257,21 +257,37 @@ export async function updateOfflineQueueItemForUser(
     const getReq = store.get(clientAttemptId);
 
     getReq.onsuccess = () => {
-      const current = getReq.result as OfflineQueueItem | undefined;
-      // Chỉ cho phép cập nhật mục thuộc đúng userId (cô lập tài khoản)
-      if (!current || current.userId !== userId) {
-        return;
+      try {
+        const current = getReq.result as OfflineQueueItem | undefined;
+        // Chỉ cho phép cập nhật mục thuộc đúng userId (cô lập tài khoản)
+        if (!current || current.userId !== userId) {
+          return;
+        }
+        const nextItem = updater(current);
+        if (nextItem.userId !== userId) {
+          reject(new OfflineQueueStorageError('Không được thay đổi chủ sở hữu mục hàng đợi.'));
+          try {
+            tx.abort();
+          } catch {
+            // Bỏ qua nếu transaction đã kết thúc
+          }
+          return;
+        }
+        updated = nextItem;
+        store.put(updated);
+      } catch (err) {
+        reject(err);
+        try {
+          tx.abort();
+        } catch {
+          // Bỏ qua nếu transaction đã kết thúc
+        }
       }
-      updated = updater(current);
-      if (updated.userId !== userId) {
-        throw new OfflineQueueStorageError('Không được thay đổi chủ sở hữu mục hàng đợi.');
-      }
-      store.put(updated);
     };
     getReq.onerror = () => reject(getReq.error);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new OfflineQueueStorageError('Giao dịch cập nhật hàng đợi ngoại tuyến bị hủy.'));
   });
 
   if (updated) {

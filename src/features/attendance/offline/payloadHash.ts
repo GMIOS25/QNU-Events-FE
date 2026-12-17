@@ -127,9 +127,18 @@ export async function sha256HexString(input: string): Promise<string> {
   return sha256HexBytes(bytes);
 }
 
-function formatFixed(value: number, decimals: number): string {
+/**
+ * Lượng tử hóa số thập phân theo đúng chuẩn IEEE 754 `toFixed` và chuẩn hóa `-0 -> 0`,
+ * khớp 1-1 với `new BigDecimal(normalized).setScale(decimals, RoundingMode.HALF_UP)` phía BE.
+ */
+export function quantizeDecimal(value: number, decimals: number): number {
   const normalized = value === 0 ? 0 : value;
-  return normalized.toFixed(decimals);
+  const quantized = Number(normalized.toFixed(decimals));
+  return quantized === 0 ? 0 : quantized;
+}
+
+function formatFixed(value: number, decimals: number): string {
+  return quantizeDecimal(value, decimals).toFixed(decimals);
 }
 
 export async function computeOfflineQrPayloadSha256(eventId: string, rawToken: string): Promise<string> {
