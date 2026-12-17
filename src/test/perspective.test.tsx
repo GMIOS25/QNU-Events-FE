@@ -1,6 +1,11 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { eventDetailQueryKey, perspectiveStorageKey, usePerspective } from '../features/events/perspective';
+import {
+  eventDetailQueryKey,
+  perspectiveStorageKey,
+  useCalendarPerspective,
+  usePerspective,
+} from '../features/events/perspective';
 import { PerspectiveSwitch } from '../features/events/PerspectiveSwitch';
 
 const session = vi.hoisted(() => ({ userId: 'user-1', roles: ['EVENT_OWNER', 'STUDENT'] as string[] }));
@@ -29,6 +34,23 @@ function Probe({ name }: { name: string }) {
 }
 
 const probe = (name: string) => screen.getByTestId(`probe-${name}`);
+
+function CalendarProbe({ name }: { name: string }) {
+  const { options, perspective, as, setPerspective } = useCalendarPerspective();
+  return (
+    <p data-testid={`calendar-${name}`}>
+      {name}: [{options.join(',')}], góc nhìn {String(perspective)}, as {String(as)}
+      <button type="button" onClick={() => setPerspective('CVHT')}>
+        sang cố vấn
+      </button>
+      <button type="button" onClick={() => setPerspective('STUDENT')}>
+        sang sinh viên lịch
+      </button>
+    </p>
+  );
+}
+
+const calendar = (name: string) => screen.getByTestId(`calendar-${name}`);
 
 describe('usePerspective [QE-102]', () => {
   beforeEach(() => {
@@ -170,5 +192,164 @@ describe('PerspectiveSwitch [QE-102]', () => {
 
     expect(screen.getByRole('button', { name: 'Sinh viên' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Chủ sự kiện' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('[QE-105] shows only the perspectives it is given and reports the one chosen', () => {
+    const onChange = vi.fn<(next: 'OWNER' | 'CVHT') => void>();
+    render(
+      <PerspectiveSwitch
+        value="CVHT"
+        onChange={onChange}
+        options={[
+          { value: 'OWNER', label: 'Chủ sự kiện' },
+          { value: 'CVHT', label: 'Cố vấn học tập' },
+        ]}
+      />
+    );
+    const group = screen.getByRole('group', { name: 'Góc nhìn' });
+
+    expect(group).toHaveTextContent('Chủ sự kiện');
+    expect(group).toHaveTextContent('Cố vấn học tập');
+    expect(screen.queryByRole('button', { name: 'Sinh viên' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cố vấn học tập' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Chủ sự kiện' })).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chủ sự kiện' }));
+
+    expect(onChange).toHaveBeenCalledWith('OWNER');
+  });
+});
+
+describe('useCalendarPerspective [QE-105]', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    session.userId = 'user-1';
+    session.roles = ['EVENT_OWNER', 'STUDENT'];
+  });
+
+  it('offers owner and student to an account with both roles and starts in the owner view', () => {
+    render(<CalendarProbe name="A" />);
+
+    expect(calendar('A')).toHaveTextContent('A: [OWNER,STUDENT], góc nhìn OWNER, as OWNER');
+  });
+
+  it('shares the choice with the events page in both directions', () => {
+    render(
+      <>
+        <Probe name="A" />
+        <CalendarProbe name="B" />
+      </>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang sinh viên' }));
+    expect(probe('A')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
+    expect(calendar('B')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang chủ sự kiện' }));
+    expect(probe('A')).toHaveTextContent('góc nhìn OWNER, as OWNER');
+    expect(calendar('B')).toHaveTextContent('góc nhìn OWNER, as OWNER');
+  });
+
+  it('adds the advisor view for an event owner who also advises classes', () => {
+    session.roles = ['EVENT_OWNER', 'CVHT'];
+    render(
+      <>
+        <Probe name="A" />
+        <CalendarProbe name="B" />
+      </>
+    );
+
+    expect(calendar('B')).toHaveTextContent('B: [OWNER,CVHT], góc nhìn OWNER, as OWNER');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang cố vấn' }));
+
+    expect(calendar('B')).toHaveTextContent('góc nhìn CVHT, as CVHT');
+    // Danh sách sự kiện không có góc nhìn cố vấn nên trang đó giữ góc nhìn chủ sự kiện.
+    expect(probe('A')).toHaveTextContent('góc nhìn OWNER, as undefined');
+  });
+
+  it('follows the advisor view for an advisor who is also a student, as the server does without as', () => {
+    session.roles = ['CVHT', 'STUDENT'];
+    render(
+      <>
+        <Probe name="A" />
+        <CalendarProbe name="B" />
+      </>
+    );
+
+    expect(calendar('B')).toHaveTextContent('B: [CVHT,STUDENT], góc nhìn CVHT, as CVHT');
+    expect(probe('A')).toHaveTextContent('góc nhìn STUDENT, as undefined');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang sinh viên lịch' }));
+
+    expect(calendar('B')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
+  });
+
+  it('lists all three views for an account with three roles and still switches together with the events page', () => {
+    session.roles = ['EVENT_OWNER', 'CVHT', 'STUDENT'];
+    render(
+      <>
+        <Probe name="A" />
+        <CalendarProbe name="B" />
+      </>
+    );
+
+    expect(calendar('B')).toHaveTextContent('B: [OWNER,CVHT,STUDENT], góc nhìn OWNER');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang cố vấn' }));
+    expect(probe('A')).toHaveTextContent('góc nhìn OWNER, as OWNER');
+
+    fireEvent.click(screen.getByRole('button', { name: 'sang sinh viên lịch' }));
+    expect(calendar('B')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
+    expect(probe('A')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
+  });
+
+  it('sends no perspective for an account with a single calendar role and ignores a stale choice', () => {
+    sessionStorage.setItem(perspectiveStorageKey('user-1'), 'STUDENT');
+
+    session.roles = ['CVHT'];
+    const advisor = render(<CalendarProbe name="A" />);
+    expect(calendar('A')).toHaveTextContent('A: [CVHT], góc nhìn CVHT, as undefined');
+    advisor.unmount();
+
+    session.roles = ['EVENT_OWNER'];
+    const owner = render(<CalendarProbe name="B" />);
+    expect(calendar('B')).toHaveTextContent('B: [OWNER], góc nhìn OWNER, as undefined');
+    owner.unmount();
+
+    session.roles = ['STUDENT'];
+    render(<CalendarProbe name="C" />);
+    expect(calendar('C')).toHaveTextContent('C: [STUDENT], góc nhìn STUDENT, as undefined');
+  });
+
+  it('gives an account with none of the three roles no view and no perspective', () => {
+    session.roles = ['CLASS_REPRESENTATIVE'];
+    render(<CalendarProbe name="A" />);
+
+    expect(calendar('A')).toHaveTextContent('A: [], góc nhìn null, as undefined');
+  });
+
+  it('falls back to the first role the server would pick when the stored view is no longer available', () => {
+    sessionStorage.setItem(perspectiveStorageKey('user-1'), 'CVHT');
+    session.roles = ['EVENT_OWNER', 'STUDENT'];
+    render(<CalendarProbe name="A" />);
+
+    expect(calendar('A')).toHaveTextContent('góc nhìn OWNER, as OWNER');
+  });
+
+  it('keeps the choice per account in the same tab', () => {
+    const first = render(<CalendarProbe name="A" />);
+    fireEvent.click(screen.getByRole('button', { name: 'sang sinh viên lịch' }));
+    expect(calendar('A')).toHaveTextContent('góc nhìn STUDENT');
+    first.unmount();
+
+    session.userId = 'user-2';
+    const second = render(<CalendarProbe name="B" />);
+    expect(calendar('B')).toHaveTextContent('góc nhìn OWNER, as OWNER');
+    second.unmount();
+
+    session.userId = 'user-1';
+    render(<CalendarProbe name="C" />);
+    expect(calendar('C')).toHaveTextContent('góc nhìn STUDENT, as STUDENT');
   });
 });

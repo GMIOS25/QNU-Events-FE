@@ -8,6 +8,7 @@ import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { EventQrPage } from '../features/events/EventQrPage';
+import { CalendarPage } from '../features/events/CalendarPage';
 import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
@@ -66,6 +67,15 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['EVENT_OWNER']}>
             <EventFormPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // UC007 / QE-105: lịch sự kiện tuần/tháng theo vai trò
+        path: 'calendar',
+        element: (
+          <RequireRole roles={['STUDENT', 'CVHT', 'EVENT_OWNER']}>
+            <CalendarPage />
           </RequireRole>
         ),
       },

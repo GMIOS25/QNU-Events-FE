@@ -162,6 +162,39 @@ export interface EventQueryParams {
   as?: EventPerspective;
 }
 
+// Góc nhìn của lịch (QE-105). Thứ tự trong mảng cũng là thứ tự backend dùng khi người nhiều vai trò bỏ qua `as`.
+export const CALENDAR_PERSPECTIVES = ['OWNER', 'CVHT', 'STUDENT'] as const;
+export type CalendarPerspective = (typeof CALENDAR_PERSPECTIVES)[number];
+
+export const CALENDAR_VIEWS = ['WEEK', 'MONTH'] as const;
+export type CalendarView = (typeof CALENDAR_VIEWS)[number];
+
+export interface CalendarWindow {
+  readonly view: CalendarView;
+  // Thời điểm ISO-8601; backend trả sự kiện giao với [from, to).
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface CalendarQuery extends CalendarWindow {
+  readonly as?: CalendarPerspective;
+}
+
+export interface CalendarEventItem {
+  readonly id: string;
+  readonly title: string;
+  readonly location: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly status: EventSummary['status'];
+  readonly activityType: string;
+  readonly activityPoints: number;
+  // Chỉ có giá trị khi status === "CANCELLED".
+  readonly cancelReason?: string | null;
+  // Chỉ có ở góc nhìn STUDENT.
+  readonly myRegistrationStatus?: Extract<RegistrationStatus, 'REGISTERED' | 'WAITING_LIST'> | null;
+}
+
 export interface Page<T> {
   content: T[];
   totalElements: number;

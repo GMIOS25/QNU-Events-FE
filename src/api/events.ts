@@ -24,6 +24,8 @@ import type {
   HistoryFilterParams,
   EventStateAction,
   EventPerspective,
+  CalendarQuery,
+  CalendarEventItem,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -44,6 +46,16 @@ export async function fetchEvent(id: string, as?: EventPerspective): Promise<Eve
 
 export async function deleteEvent(id: string): Promise<void> {
   await apiClient<void>(`/api/v1/events/${id}`, { method: 'DELETE' });
+}
+
+export async function fetchCalendar(params: CalendarQuery): Promise<CalendarEventItem[]> {
+  const query = new URLSearchParams();
+  query.set('view', params.view);
+  query.set('from', params.from);
+  query.set('to', params.to);
+  if (params.as) query.set('as', params.as);
+
+  return apiClient<CalendarEventItem[]>(`/api/v1/events/calendar?${query.toString()}`);
 }
 
 export async function createEvent(data: EventUpsert): Promise<EventDetail> {
