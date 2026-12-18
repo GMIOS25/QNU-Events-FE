@@ -593,6 +593,12 @@ export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> =
   };
 
   const ids: RosterFieldIds = { search: searchId, status: statusId, attendance: attendanceId };
+  const trimmedKeyword = filters.keyword.trim();
+  const canReconcileSourceCount =
+    Boolean(filters.status) &&
+    !participants.isPlaceholderData &&
+    !participants.isError &&
+    trimmedKeyword === sentKeyword;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -647,9 +653,9 @@ export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> =
         initialFilters={{
           status: filters.status,
           attendance: filters.attendance,
-          q: sentKeyword || filters.keyword.trim() || undefined,
+          q: trimmedKeyword || undefined,
         }}
-        sourceRowCount={filters.status ? participants.data?.totalElements : undefined}
+        sourceRowCount={canReconcileSourceCount ? participants.data?.totalElements : undefined}
         onClose={() => setIsExportOpen(false)}
       />
     </div>

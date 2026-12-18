@@ -265,6 +265,17 @@ describe('Attendance export RBAC & screen integration [QE-63]', () => {
       target: { value: 'Hoài An' },
     });
 
+    await waitFor(() =>
+      expect(eventsApi.fetchEventParticipants).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({
+          status: 'REGISTERED',
+          attendance: 'ACCEPTED',
+          q: 'Hoài An',
+        })
+      )
+    );
+
     fireEvent.click(screen.getByRole('button', { name: 'Xuất báo cáo' }));
 
     const dialog = await screen.findByRole('dialog');
@@ -289,5 +300,168 @@ describe('Attendance export RBAC & screen integration [QE-63]', () => {
     expect(
       await within(dialog).findByText('Đối chiếu khớp với danh sách nguồn (17 dòng).')
     ).toBeInTheDocument();
+  });
+
+  it('drops stale debounced keyword and omits stale sourceRowCount when search is cleared before debounce settles', async () => {
+    const participantsPage: EventParticipantsPage = {
+      content: [],
+      totalElements: 5,
+      totalPages: 1,
+      size: 20,
+      number: 0,
+      counters: { registered: 30, waitingList: 0, checkedIn: 5, pendingEvidence: 0 },
+    };
+    vi.mocked(eventsApi.fetchEventParticipants).mockResolvedValue(participantsPage);
+    vi.mocked(exportsApi.exportEventAttendance).mockResolvedValueOnce({
+      blob: new Blob(['ok']),
+      filename: 'event-evt-1-attendance.csv',
+      rowCount: 30,
+      format: 'csv',
+      contentType: 'text/csv',
+    });
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => 'blob:cleared-kw'),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EventParticipantsMonitor eventId="evt-1" eventTitle="Hội thảo An toàn Thông tin">
+          <div>QR</div>
+        </EventParticipantsMonitor>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Theo dõi người tham gia' }));
+    await screen.findByRole('heading', { name: 'Người tham gia' });
+
+    fireEvent.change(screen.getByLabelText('Trạng thái đăng ký'), { target: { value: 'REGISTERED' } });
+    const searchInput = screen.getByLabelText('Tìm theo MSSV hoặc họ tên');
+    fireEvent.change(searchInput, { target: { value: 'Hoài An' } });
+
+    await waitFor(() =>
+      expect(eventsApi.fetchEventParticipants).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ status: 'REGISTERED', q: 'Hoài An' })
+      )
+    );
+
+    // Clear search input and immediately open Export before 300ms debounce fires
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất báo cáo' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Tìm theo MSSV hoặc họ tên')).toHaveValue('');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Tải xuống báo cáo/i }));
+
+    await waitFor(() =>
+      expect(exportsApi.exportEventAttendance).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({
+          format: 'csv',
+          status: 'REGISTERED',
+          q: undefined,
+        }),
+        expect.any(Object)
+      )
+    );
+    expect(await within(dialog).findByText(/Đã xuất/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/danh sách nguồn/i)).not.toBeInTheDocument();
+  });
+
+  it('omits stale sourceRowCount when roster is showing placeholder data during filter transition', async () => {
+    const initialPage: EventParticipantsPage = {
+      content: [],
+      totalElements: 17,
+      totalPages: 1,
+      size: 20,
+      number: 0,
+      counters: { registered: 17, waitingList: 3, checkedIn: 10, pendingEvidence: 0 },
+    };
+    let resolveNext!: (page: EventParticipantsPage) => void;
+    vi.mocked(eventsApi.fetchEventParticipants)
+      .mockResolvedValueOnce(initialPage)
+      .mockResolvedValueOnce(initialPage)
+      .mockImplementationOnce(
+        () =>
+          new Promise<EventParticipantsPage>((resolve) => {
+            resolveNext = resolve;
+          })
+      );
+    vi.mocked(exportsApi.exportEventAttendance).mockResolvedValueOnce({
+      blob: new Blob(['ok']),
+      filename: 'event-evt-1-attendance.csv',
+      rowCount: 3,
+      format: 'csv',
+      contentType: 'text/csv',
+    });
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: vi.fn(() => 'blob:placeholder'),
+      configurable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EventParticipantsMonitor eventId="evt-1" eventTitle="Hội thảo An toàn Thông tin">
+          <div>QR</div>
+        </EventParticipantsMonitor>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Theo dõi người tham gia' }));
+    await screen.findByRole('heading', { name: 'Người tham gia' });
+
+    fireEvent.change(screen.getByLabelText('Trạng thái đăng ký'), { target: { value: 'REGISTERED' } });
+    await waitFor(() =>
+      expect(eventsApi.fetchEventParticipants).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ status: 'REGISTERED' })
+      )
+    );
+
+    // Switch to WAITING_LIST while fetch stays pending (placeholderData active -> previous totalElements=17)
+    fireEvent.change(screen.getByLabelText('Trạng thái đăng ký'), { target: { value: 'WAITING_LIST' } });
+    await waitFor(() =>
+      expect(eventsApi.fetchEventParticipants).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ status: 'WAITING_LIST' })
+      )
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất báo cáo' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Tải xuống báo cáo/i }));
+
+    await waitFor(() =>
+      expect(exportsApi.exportEventAttendance).toHaveBeenCalledWith(
+        'evt-1',
+        expect.objectContaining({ status: 'WAITING_LIST' }),
+        expect.any(Object)
+      )
+    );
+    expect(await within(dialog).findByText(/Đã xuất/i)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/danh sách nguồn/i)).not.toBeInTheDocument();
+
+    resolveNext({
+      ...initialPage,
+      totalElements: 3,
+    });
   });
 });
