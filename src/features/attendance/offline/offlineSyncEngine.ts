@@ -71,10 +71,20 @@ export function buildOfflineSyncChunks(items: OfflineQueueItem[]): OfflineQueueI
 
 export function mapOfflineReasonCodeToMessage(
   reasonCode?: string | null,
-  fallbackMessage?: string | null
+  fallbackMessage?: string | null,
+  detailReason?: string | null
 ): string {
   if (fallbackMessage && fallbackMessage.trim()) {
     return fallbackMessage;
+  }
+  if (detailReason === 'PAYLOAD_INTEGRITY_MISMATCH') {
+    return 'Dữ liệu điểm danh ngoại tuyến không khớp mã kiểm tra toàn vẹn (payloadSha256).';
+  }
+  if (detailReason === 'OFFLINE_SYNC_DISABLED') {
+    return 'Sự kiện không cho phép đồng bộ điểm danh ngoại tuyến.';
+  }
+  if (detailReason === 'IDEMPOTENCY_PAYLOAD_MISMATCH') {
+    return 'Mã định danh lượt thử đã được dùng cho dữ liệu điểm danh khác.';
   }
   switch (reasonCode) {
     case 'OFFLINE_SYNC_WINDOW_EXPIRED':
@@ -244,7 +254,14 @@ function buildRequestItem(
   }
   const fileRef = `file_${item.clientAttemptId}`;
   if (item.fileBlob) {
-    filesByPartName[fileRef] = item.fileBlob;
+    // Khi đọc lại từ IndexedDB sau đóng/mở trình duyệt, Blob có thể không còn là File:
+    // bọc lại thành File giữ nguyên tên và MIME type gốc (A-QE78-01).
+    filesByPartName[fileRef] =
+      item.fileBlob instanceof File || typeof File === 'undefined'
+        ? item.fileBlob
+        : new File([item.fileBlob], item.fileName || `${fileRef}.jpg`, {
+            type: item.fileMimeType || item.fileBlob.type || 'image/jpeg',
+          });
   }
   return {
     clientAttemptId: item.clientAttemptId,
@@ -283,15 +300,21 @@ async function applyServerItemResult(
     return 'synced';
   }
 
-  const friendlyMessage = mapOfflineReasonCodeToMessage(result.reasonCode, result.message);
+  const friendlyMessage = mapOfflineReasonCodeToMessage(
+    result.reasonCode,
+    result.message,
+    result.detailReason
+  );
   await updateOfflineQueueItemForUser(userId, result.clientAttemptId, (current) => ({
     ...current,
     state: 'REJECTED',
     serverOutcome: 'REJECTED',
     attendanceStatus: result.attendanceStatus,
     reasonCode: result.reasonCode ?? 'REJECTED',
+    detailReason: result.detailReason ?? null,
     errorMessage: friendlyMessage,
     isOfflineLateSync: result.isOfflineLateSync,
+    syncDeadlineAt: result.syncDeadlineAt ?? null,
     lastAttemptAt: nowIso,
     retryCount: current.retryCount + 1,
     // Giải phóng Blob ảnh khi đã kết thúc REJECTED để tiết kiệm dung lượng IndexedDB
