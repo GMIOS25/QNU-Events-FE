@@ -1,12 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, RefreshCw, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, RefreshCw, Users, X } from 'lucide-react';
 import { fetchEventParticipants } from '../../api/events';
 import { ApiErrorException } from '../../api/client';
 import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
 import { StatusBadge } from '../../components/StatusBadge';
 import { formatTime } from '../../lib/time';
+import { EventExportModal } from './EventExportModal';
 import type {
   EventParticipantItem,
   EventParticipantsPage,
@@ -44,6 +45,7 @@ const INPUT_CLASS =
 
 export interface EventParticipantsMonitorProps {
   readonly eventId: string;
+  readonly eventTitle?: string;
   readonly children: React.ReactNode;
 }
 
@@ -392,6 +394,7 @@ interface RosterPanelProps {
   readonly onStepPage: (direction: number) => void;
   readonly onRestart: () => void;
   readonly onRefresh: () => void;
+  readonly onOpenExport: () => void;
   readonly onClose: () => void;
 }
 
@@ -463,6 +466,7 @@ const RosterPanel: React.FC<RosterPanelProps> = ({
   onStepPage,
   onRestart,
   onRefresh,
+  onOpenExport,
   onClose,
 }) => (
   <aside
@@ -474,7 +478,16 @@ const RosterPanel: React.FC<RosterPanelProps> = ({
       <h2 id={PANEL_TITLE_ID} className="text-base font-semibold text-slate-900">
         Người tham gia
       </h2>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onOpenExport}
+          icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
+        >
+          Xuất báo cáo
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -524,8 +537,13 @@ const previousDataOfSameEvent = (
 ): EventParticipantsPage | undefined =>
   previousQuery?.queryKey[EVENT_ID_IN_QUERY_KEY] === eventId ? previousData : undefined;
 
-export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> = ({ eventId, children }) => {
+export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> = ({
+  eventId,
+  eventTitle,
+  children,
+}) => {
   const [isRosterOpen, setIsRosterOpen] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [filters, setFilters] = useState<RosterFilters>(INITIAL_ROSTER_FILTERS);
   const [sentKeyword, setSentKeyword] = useState('');
   const [lastLoaded, setLastLoaded] = useState<LoadedParticipants | undefined>(undefined);
@@ -617,10 +635,23 @@ export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> =
             onStepPage={stepPage}
             onRestart={() => changeFilters({})}
             onRefresh={retry}
+            onOpenExport={() => setIsExportOpen(true)}
             onClose={closeRoster}
           />
         )}
       </div>
+      <EventExportModal
+        open={isExportOpen}
+        events={[{ id: eventId, title: eventTitle || `Sự kiện ${eventId}` }]}
+        initialEventId={eventId}
+        initialFilters={{
+          status: filters.status,
+          attendance: filters.attendance,
+          q: sentKeyword || filters.keyword.trim() || undefined,
+        }}
+        sourceRowCount={filters.status ? participants.data?.totalElements : undefined}
+        onClose={() => setIsExportOpen(false)}
+      />
     </div>
   );
 };
