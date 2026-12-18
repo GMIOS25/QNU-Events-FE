@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { liftRestriction } from '../api/restrictions';
+import { fetchMyRestrictions, liftRestriction } from '../api/restrictions';
 import { ApiErrorException } from '../api/client';
 import type { StudentRestrictionDto } from '../features/restrictions/types';
 
@@ -22,6 +22,48 @@ const sampleDto: StudentRestrictionDto = {
 describe('restrictions API [QE-14]', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('fetches current student active/paused restrictions from GET /api/v1/me/restrictions', async () => {
+    const activeDto: StudentRestrictionDto = {
+      ...sampleDto,
+      status: 'ACTIVE',
+      liftedBy: null,
+      liftedReason: null,
+      liftedAt: null,
+    };
+    const captured: { url: string; method: string } = { url: '', method: '' };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      captured.url = typeof input === 'string' ? input : input.toString();
+      captured.method = init?.method ?? 'GET';
+      return new Response(JSON.stringify([activeDto]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const result = await fetchMyRestrictions();
+
+    expect(result).toEqual([activeDto]);
+    expect(captured).toEqual({
+      url: '/api/v1/me/restrictions',
+      method: 'GET',
+    });
+  });
+
+  it('propagates ApiErrorException when GET /api/v1/me/restrictions fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          code: 'FORBIDDEN',
+          message: 'Chỉ sinh viên mới được xem chế tài cá nhân.',
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await expect(fetchMyRestrictions()).rejects.toBeInstanceOf(ApiErrorException);
   });
 
   it('posts lift reason to POST /api/v1/restrictions/{id}/lift and returns StudentRestrictionDto', async () => {
