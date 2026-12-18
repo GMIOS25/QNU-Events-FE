@@ -54,6 +54,12 @@ const EMPTY_DRAFT: FilterDraft = {
   to: '',
 };
 
+/** QE-35: liên kết sâu từ màn "Tài khoản & quyền" mang sẵn bộ lọc đối tượng trên URL. */
+function targetFilterFromUrl(): Pick<FilterDraft, 'targetType' | 'targetId'> {
+  const params = new URLSearchParams(window.location.search);
+  return { targetType: params.get('targetType') ?? '', targetId: params.get('targetId') ?? '' };
+}
+
 /** Chuyển form → tham số API; trả lỗi tiếng Việt nếu khoảng thời gian không hợp lệ (BE: from < to). */
 export function buildAuditFilter(draft: FilterDraft): { filter?: AuditLogQuery; error?: string } {
   const from = vnLocalInputToUtcIso(draft.from);
@@ -93,8 +99,8 @@ export function auditErrorMessage(err: unknown): string {
 
 /** QE-208 (UC028 / REQ-DATA-017): SYSTEM_ADMIN tra cứu audit_logs — chỉ đọc. */
 export const AuditLogPage: React.FC = () => {
-  const [draft, setDraft] = useState<FilterDraft>(EMPTY_DRAFT);
-  const [applied, setApplied] = useState<AuditLogQuery>({});
+  const [draft, setDraft] = useState<FilterDraft>(() => ({ ...EMPTY_DRAFT, ...targetFilterFromUrl() }));
+  const [applied, setApplied] = useState<AuditLogQuery>(() => buildAuditFilter(draft).filter ?? {});
   const [page, setPage] = useState(0);
   const [size, setSize] = useState<number>(AUDIT_PAGE_SIZES[0]);
   const [formError, setFormError] = useState<string | null>(null);
