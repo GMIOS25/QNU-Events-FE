@@ -1,6 +1,7 @@
 import { ApiErrorException } from '../../../api/client';
 import { syncOfflineAttendance } from '../../../api/events';
 import { createIdempotencyKey } from '../../../lib/idempotency';
+import { formatDistanceMeters } from '../gpsUtils';
 import type {
   GpsCheckInRequest,
   OfflineSyncItemRequest,
@@ -71,10 +72,42 @@ export function buildOfflineSyncChunks(items: OfflineQueueItem[]): OfflineQueueI
 
 export function mapOfflineReasonCodeToMessage(
   reasonCode?: string | null,
-  fallbackMessage?: string | null
+  fallbackMessage?: string | null,
+  options?: {
+    detailReason?: string | null;
+    distanceMeters?: number | null;
+    allowedRadiusMeters?: number | null;
+  }
 ): string {
+  if (
+    reasonCode === 'GPS_OUT_OF_RANGE' &&
+    typeof options?.distanceMeters === 'number' &&
+    typeof options?.allowedRadiusMeters === 'number'
+  ) {
+    const formattedDist = formatDistanceMeters(
+      options.distanceMeters,
+      options.allowedRadiusMeters,
+      true
+    );
+    return `Vị trí GPS đã ghi cách tâm sự kiện ${formattedDist}, vượt quá bán kính cho phép (${options.allowedRadiusMeters} m).`;
+  }
   if (fallbackMessage && fallbackMessage.trim()) {
     return fallbackMessage;
+  }
+  if (options?.detailReason === 'PAYLOAD_INTEGRITY_MISMATCH') {
+    return 'Dữ liệu điểm danh ngoại tuyến không khớp mã kiểm tra toàn vẹn (payloadSha256).';
+  }
+  if (options?.detailReason === 'OFFLINE_SYNC_DISABLED') {
+    return 'Sự kiện không cho phép đồng bộ điểm danh ngoại tuyến.';
+  }
+  if (options?.detailReason === 'CLIENT_TIMESTAMP_IN_FUTURE') {
+    return 'Thời điểm ghi nhận vị trí trên thiết bị vượt quá thời gian máy chủ cho phép.';
+  }
+  if (options?.detailReason === 'CAPTURED_OUTSIDE_ATTENDANCE_WINDOW') {
+    return 'Thời điểm ghi nhận vị trí ngoại tuyến nằm ngoài khung giờ điểm danh của sự kiện.';
+  }
+  if (options?.detailReason === 'IDEMPOTENCY_PAYLOAD_MISMATCH') {
+    return 'Mã định danh lượt thử đã được dùng cho dữ liệu điểm danh khác.';
   }
   switch (reasonCode) {
     case 'OFFLINE_SYNC_WINDOW_EXPIRED':
@@ -275,6 +308,8 @@ async function applyServerItemResult(
       evidenceId: result.evidenceId ?? null,
       acceptedAt: result.acceptedAt ?? null,
       submittedAt: result.submittedAt ?? null,
+      distanceMeters: result.distanceMeters ?? null,
+      allowedRadiusMeters: result.allowedRadiusMeters ?? null,
       syncedAt: nowIso,
       lastAttemptAt: nowIso,
       // Giải phóng Blob ảnh nặng sau khi server đã lưu thành công
@@ -283,15 +318,25 @@ async function applyServerItemResult(
     return 'synced';
   }
 
-  const friendlyMessage = mapOfflineReasonCodeToMessage(result.reasonCode, result.message);
+  const friendlyMessage = mapOfflineReasonCodeToMessage(result.reasonCode, result.message, {
+    detailReason: result.detailReason,
+    distanceMeters: result.distanceMeters,
+    allowedRadiusMeters: result.allowedRadiusMeters,
+  });
   await updateOfflineQueueItemForUser(userId, result.clientAttemptId, (current) => ({
     ...current,
     state: 'REJECTED',
     serverOutcome: 'REJECTED',
     attendanceStatus: result.attendanceStatus,
     reasonCode: result.reasonCode ?? 'REJECTED',
+    detailReason: result.detailReason ?? null,
     errorMessage: friendlyMessage,
     isOfflineLateSync: result.isOfflineLateSync,
+    syncDeadlineAt: result.syncDeadlineAt ?? null,
+    distanceMeters: result.distanceMeters ?? null,
+    allowedRadiusMeters: result.allowedRadiusMeters ?? null,
+    remainingAttempts: result.remainingAttempts ?? null,
+    canRetry: result.canRetry ?? null,
     lastAttemptAt: nowIso,
     retryCount: current.retryCount + 1,
     // Giải phóng Blob ảnh khi đã kết thúc REJECTED để tiết kiệm dung lượng IndexedDB

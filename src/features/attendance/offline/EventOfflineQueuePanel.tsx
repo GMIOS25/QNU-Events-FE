@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { formatDateTime } from '../../../lib/time';
+import { formatDistanceMeters } from '../gpsUtils';
 import type { OfflineQueueItem } from './types';
 
 export interface EventOfflineQueuePanelProps {
@@ -124,6 +125,14 @@ export const EventOfflineQueuePanel: React.FC<EventOfflineQueuePanelProps> = ({
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                     <span>{methodLabel(item.method)} · Đã đồng bộ thành công</span>
+                    {item.isOfflineLateSync && (
+                      <span
+                        data-testid="offline-late-sync-badge"
+                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+                      >
+                        Đồng bộ muộn
+                      </span>
+                    )}
                   </>
                 )}
                 {item.state === 'REJECTED' && (
@@ -139,9 +148,34 @@ export const EventOfflineQueuePanel: React.FC<EventOfflineQueuePanelProps> = ({
                 {item.fileName ? ` · ${item.fileName}` : ''}
               </p>
 
+              {item.state === 'SYNCED' &&
+                item.method === 'OFFLINE_GPS' &&
+                typeof item.distanceMeters === 'number' &&
+                typeof item.allowedRadiusMeters === 'number' && (
+                  <p className="text-[11px] opacity-85" data-testid="offline-gps-verified-distance">
+                    Khoảng cách xác thực:{' '}
+                    {formatDistanceMeters(item.distanceMeters, item.allowedRadiusMeters, false)} /{' '}
+                    {item.allowedRadiusMeters} m cho phép.
+                  </p>
+                )}
+
               {item.errorMessage && (
                 <p className="text-[11px] font-medium">
                   {item.errorMessage}
+                </p>
+              )}
+
+              {item.state === 'REJECTED' && item.syncDeadlineAt && (
+                <p className="text-[11px] opacity-85" data-testid="offline-sync-deadline-info">
+                  Hạn đồng bộ đã kết thúc lúc {formatDateTime(item.syncDeadlineAt)}.
+                </p>
+              )}
+
+              {item.state === 'REJECTED' && typeof item.remainingAttempts === 'number' && (
+                <p className="text-[11px] opacity-85" data-testid="offline-remaining-attempts">
+                  {item.remainingAttempts > 0
+                    ? `Còn ${item.remainingAttempts} lượt thử điểm danh tự động.`
+                    : 'Bạn đã dùng hết 3/3 lượt thử điểm danh tự động.'}
                 </p>
               )}
             </div>
