@@ -31,11 +31,6 @@ import {
   formatPenalizedErrorMessage,
   parsePenalizedDetails,
 } from '../restrictions/restrictionRules';
-import {
-  markRestrictionCleared,
-  recordRuntimePenalty,
-} from '../restrictions/restrictionStore';
-import { useSafeAuth } from '../restrictions/safeAuth';
 import type { StudentPenalizedDetails } from '../restrictions/types';
 
 export interface RegistrationSlotProps {
@@ -86,7 +81,6 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
   onRegistered,
   onCancelled,
 }) => {
-  const auth = useSafeAuth();
   const inRouter = useInRouterContext();
   const { isStudentView: isStudent } = usePerspective();
   const queryClient = useQueryClient();
@@ -147,8 +141,7 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
       setErrorCode(undefined);
       setPenalizedDetails(null);
       setServerCutoffBlocked(false);
-      markRestrictionCleared(auth?.user?.id);
-      queryClient.invalidateQueries({ queryKey: ['my-notifications', 'restrictions'] });
+      queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
       setSuccessMessage(
         data.status === 'WAITING_LIST'
           ? 'Bạn đã được thêm vào danh sách chờ.'
@@ -177,8 +170,7 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
       if (code === 'STUDENT_PENALIZED') {
         const parsed = parsePenalizedDetails(details);
         setPenalizedDetails(parsed);
-        recordRuntimePenalty(auth?.user?.id, parsed);
-        queryClient.invalidateQueries({ queryKey: ['my-notifications', 'restrictions'] });
+        queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
         msg = formatPenalizedErrorMessage(parsed);
       } else {
         setPenalizedDetails(null);

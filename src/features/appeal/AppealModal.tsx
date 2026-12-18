@@ -86,7 +86,7 @@ export const AppealModal: React.FC<AppealModalProps> = ({ item, onClose }) => {
     setSubmitError(null);
     setSuccessMessage(message);
     queryClient.invalidateQueries({ queryKey: ['appeals', item.eventId] });
-    queryClient.invalidateQueries({ queryKey: ['my-appeals', 'restrictions'] });
+    queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
     queryClient.invalidateQueries({ queryKey: ['history'] });
   };
 

@@ -54,7 +54,7 @@ export const OwnerRestrictionLiftPage: React.FC = () => {
       }
       setLiftedResults((prev) => [dto, ...prev]);
       queryClient.invalidateQueries({ queryKey: ['review-appeals'] });
-      queryClient.invalidateQueries({ queryKey: ['my-notifications', 'restrictions'] });
+      queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
     },
     onError: (err) => {
       setConfirmOpen(false);

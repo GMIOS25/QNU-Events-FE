@@ -24,24 +24,14 @@ export interface StudentPenalizedDetails {
   bannedUntil?: string;
 }
 
-export interface RuntimePenaltyRecord extends StudentPenalizedDetails {
-  detectedAtMs: number;
-}
-
-export interface StoredRestrictionState {
-  penalty?: RuntimePenaltyRecord | null;
-  clearedAtMs?: number | null;
-}
-
 export interface StudentRestrictionSummary {
-  restrictionId?: string;
-  sourceEventId?: string;
+  restrictionId: string;
+  sourceEventId: string;
   sourceEventTitle?: string;
-  bannedUntil?: string;
+  bannedUntil: string;
   restrictionDays: number;
   status: 'ACTIVE' | 'PAUSED';
   pausedByAppealId?: string;
-  source: 'SERVER_REJECTION' | 'NOTIFICATION';
 }
 
 export type DerivedRestrictionState =

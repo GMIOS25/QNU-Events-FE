@@ -1,7 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { ApiErrorException } from '../api/client';
-import type { NotificationItem } from '../api/notifications';
-import type { AppealDto } from '../features/appeal/types';
 import {
   deriveStudentRestrictionState,
   formatPenalizedErrorMessage,
@@ -11,81 +9,70 @@ import {
   validateLiftReason,
   validateRestrictionId,
 } from '../features/restrictions/restrictionRules';
+import type { StudentRestrictionDto } from '../features/restrictions/types';
 import { formatDateTime } from '../lib/time';
 
-const NOW = Date.parse('2026-12-16T12:00:00Z');
 const FUTURE_1 = '2026-12-23T12:00:00Z';
 const FUTURE_2 = '2026-12-25T12:00:00Z';
-const PAST = '2026-12-15T12:00:00Z';
+const EXTENDED_AFTER_REJECT = '2026-12-24T06:00:00Z';
 
-const RESTRICTION_UUID = '11111111-2222-3333-4444-555555555555';
+const RESTRICTION_UUID_1 = '11111111-2222-3333-4444-555555555555';
+const RESTRICTION_UUID_2 = '22222222-2222-3333-4444-555555555555';
 const EVENT_UUID_1 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1';
 const EVENT_UUID_2 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2';
 
-function makeNotification(overrides: Partial<NotificationItem> = {}): NotificationItem {
+function makeRestriction(
+  overrides: Partial<StudentRestrictionDto> = {}
+): StudentRestrictionDto {
   return {
-    id: 'notif-1',
-    type: 'NOTIFY_NO_SHOW_RESTRICTED',
-    title: 'Cảnh báo hạn chế đăng ký do vắng mặt',
-    body: 'Bạn bị hạn chế 7 ngày.',
-    payload: {
-      eventId: EVENT_UUID_1,
-      eventTitle: 'Hội thảo AI 2026',
-      restrictionId: RESTRICTION_UUID,
-      restrictionDays: 7,
-      bannedUntil: FUTURE_1,
-    },
-    readAt: null,
+    id: RESTRICTION_UUID_1,
+    studentId: 'std-1',
+    sourceEventId: EVENT_UUID_1,
+    sourceEventTitle: 'Hội thảo AI 2026',
+    bannedUntil: FUTURE_1,
+    status: 'ACTIVE',
+    pausedByAppealId: null,
+    liftedBy: null,
+    liftedReason: null,
+    liftedAt: null,
     createdAt: '2026-12-16T10:00:00Z',
     ...overrides,
   };
 }
 
-function makeAppeal(overrides: Partial<AppealDto> = {}): AppealDto {
-  return {
-    id: 'appeal-1',
-    eventId: EVENT_UUID_1,
-    eventTitle: 'Hội thảo AI 2026',
-    round: 1,
-    category: 'NO_SHOW_WAIVER',
-    assignedRole: 'EVENT_OWNER',
-    status: 'PENDING',
-    reason: 'Em bị ốm có giấy xác nhận của trạm y tế.',
-    t0At: '2026-12-16T09:00:00Z',
-    deadlineAt: '2026-12-21T16:59:59Z',
-    createdAt: '2026-12-16T11:00:00Z',
-    canEscalate: false,
-    ...overrides,
-  };
-}
-
 describe('restrictionRules [QE-14]', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('validates restriction UUIDs and lift reasons according to BE constraints', () => {
-    expect(isValidRestrictionUuid(RESTRICTION_UUID)).toBe(true);
-    expect(isValidRestrictionUuid(`  ${RESTRICTION_UUID.toUpperCase()}  `)).toBe(true);
+    expect(isValidRestrictionUuid(RESTRICTION_UUID_1)).toBe(true);
+    expect(isValidRestrictionUuid(`  ${RESTRICTION_UUID_1.toUpperCase()}  `)).toBe(true);
     expect(isValidRestrictionUuid('not-a-uuid')).toBe(false);
 
     expect(validateRestrictionId('')).toBe('Vui lòng nhập mã chế tài cần gỡ.');
     expect(validateRestrictionId('   ')).toBe('Vui lòng nhập mã chế tài cần gỡ.');
     expect(validateRestrictionId('12345')).toBe('Mã chế tài phải đúng định dạng UUID hợp lệ.');
-    expect(validateRestrictionId(RESTRICTION_UUID)).toBeNull();
+    expect(validateRestrictionId(RESTRICTION_UUID_1)).toBeNull();
 
     expect(validateLiftReason('')).toBe('Lý do gỡ hạn chế phải từ 1 đến 500 ký tự.');
     expect(validateLiftReason('   ')).toBe('Lý do gỡ hạn chế phải từ 1 đến 500 ký tự.');
     expect(validateLiftReason('a')).toBeNull();
     expect(validateLiftReason('a'.repeat(500))).toBeNull();
     expect(validateLiftReason(`  ${'a'.repeat(500)}  `)).toBeNull();
-    expect(validateLiftReason('a'.repeat(501))).toBe('Lý do gỡ hạn chế phải từ 1 đến 500 ký tự.');
+    expect(validateLiftReason('a'.repeat(501))).toBe(
+      'Lý do gỡ hạn chế phải từ 1 đến 500 ký tự.'
+    );
   });
 
   it('parses STUDENT_PENALIZED details and formats GMT+7 message cleanly', () => {
     const parsed = parsePenalizedDetails({
-      restrictionId: ` ${RESTRICTION_UUID} `,
+      restrictionId: ` ${RESTRICTION_UUID_1} `,
       sourceEventId: EVENT_UUID_1,
       bannedUntil: FUTURE_1,
     });
     expect(parsed).toEqual({
-      restrictionId: RESTRICTION_UUID,
+      restrictionId: RESTRICTION_UUID_1,
       sourceEventId: EVENT_UUID_1,
       bannedUntil: FUTURE_1,
     });
@@ -101,128 +88,86 @@ describe('restrictionRules [QE-14]', () => {
     );
   });
 
-  it('derives ACTIVE restriction from notification and picks latest overlapping bannedUntil', () => {
-    const state = deriveStudentRestrictionState({
-      notifications: [
-        makeNotification({ id: 'n-1' }),
-        makeNotification({
-          id: 'n-2',
-          payload: {
-            eventId: EVENT_UUID_2,
-            eventTitle: 'Workshop Cloud',
-            restrictionId: '22222222-2222-3333-4444-555555555555',
-            restrictionDays: 7,
-            bannedUntil: FUTURE_2,
-          },
-        }),
-      ],
-      appeals: [],
-      nowMs: NOW,
-    });
+  it('returns NONE when server returns empty array or only LIFTED/EXPIRED items', () => {
+    expect(deriveStudentRestrictionState([])).toEqual({ kind: 'NONE' });
+    expect(
+      deriveStudentRestrictionState([
+        makeRestriction({ status: 'LIFTED', liftedAt: '2026-12-16T11:00:00Z' }),
+        makeRestriction({ id: RESTRICTION_UUID_2, status: 'EXPIRED' }),
+      ])
+    ).toEqual({ kind: 'NONE' });
+  });
+
+  it('picks ACTIVE with latest server bannedUntil and prioritizes ACTIVE over PAUSED', () => {
+    const state = deriveStudentRestrictionState([
+      makeRestriction({
+        id: '33333333-3333-3333-3333-333333333333',
+        status: 'PAUSED',
+        pausedByAppealId: 'appeal-later',
+        bannedUntil: '2026-12-30T12:00:00Z',
+      }),
+      makeRestriction({ id: RESTRICTION_UUID_1, bannedUntil: FUTURE_1 }),
+      makeRestriction({
+        id: RESTRICTION_UUID_2,
+        sourceEventId: EVENT_UUID_2,
+        sourceEventTitle: 'Workshop Cloud',
+        bannedUntil: FUTURE_2,
+      }),
+    ]);
 
     expect(state.kind).toBe('ACTIVE');
     if (state.kind === 'ACTIVE') {
-      expect(state.restriction.restrictionId).toBe('22222222-2222-3333-4444-555555555555');
+      expect(state.restriction.restrictionId).toBe(RESTRICTION_UUID_2);
       expect(state.restriction.sourceEventTitle).toBe('Workshop Cloud');
       expect(state.restriction.bannedUntil).toBe(FUTURE_2);
     }
   });
 
-  it('returns NONE when notifications are expired or non-restriction types', () => {
-    const state = deriveStudentRestrictionState({
-      notifications: [
-        makeNotification({
-          payload: {
-            eventId: EVENT_UUID_1,
-            eventTitle: 'Sự kiện cũ',
-            restrictionId: RESTRICTION_UUID,
-            bannedUntil: PAST,
-          },
-        }),
-        makeNotification({ id: 'n-other', type: 'NOTIFY_EVENT_CANCELLED' }),
-      ],
-      appeals: [],
-      nowMs: NOW,
-    });
-
-    expect(state).toEqual({ kind: 'NONE' });
-  });
-
-  it('transitions to PAUSED on PENDING appeal, hides on ACCEPTED appeal, and keeps ACTIVE on REJECTED appeal', () => {
-    const notifications = [makeNotification()];
-
-    const paused = deriveStudentRestrictionState({
-      notifications,
-      appeals: [makeAppeal({ status: 'PENDING' })],
-      nowMs: NOW,
-    });
+  it('returns PAUSED when only PAUSED restrictions exist and reflects extended bannedUntil after REJECTED', () => {
+    const paused = deriveStudentRestrictionState([
+      makeRestriction({
+        status: 'PAUSED',
+        pausedByAppealId: 'appeal-1',
+        bannedUntil: FUTURE_1,
+      }),
+    ]);
     expect(paused.kind).toBe('PAUSED');
     if (paused.kind === 'PAUSED') {
       expect(paused.restriction.pausedByAppealId).toBe('appeal-1');
     }
 
-    const accepted = deriveStudentRestrictionState({
-      notifications,
-      appeals: [makeAppeal({ status: 'ACCEPTED' })],
-      nowMs: NOW,
-    });
-    expect(accepted).toEqual({ kind: 'NONE' });
-
-    const rejected = deriveStudentRestrictionState({
-      notifications,
-      appeals: [makeAppeal({ status: 'REJECTED' })],
-      nowMs: NOW,
-    });
-    expect(rejected.kind).toBe('ACTIVE');
-  });
-
-  it('prefers server runtime penalty over empty/older state and clears it after successful registration', () => {
-    const activeFromPenalty = deriveStudentRestrictionState({
-      notifications: [makeNotification({ id: 'n-title' })],
-      appeals: [],
-      runtimePenalty: {
-        restrictionId: RESTRICTION_UUID,
-        sourceEventId: EVENT_UUID_1,
-        bannedUntil: FUTURE_2,
-        detectedAtMs: NOW - 5_000,
-      },
-      nowMs: NOW,
-    });
-    expect(activeFromPenalty.kind).toBe('ACTIVE');
-    if (activeFromPenalty.kind === 'ACTIVE') {
-      expect(activeFromPenalty.restriction.source).toBe('SERVER_REJECTION');
-      expect(activeFromPenalty.restriction.sourceEventTitle).toBe('Hội thảo AI 2026');
-      expect(activeFromPenalty.restriction.bannedUntil).toBe(FUTURE_2);
+    // A-REV-15: CVHT/Owner bác đơn -> server cộng bù thời gian tạm dừng và trả về status ACTIVE với bannedUntil mới
+    const resumedExtended = deriveStudentRestrictionState([
+      makeRestriction({
+        status: 'ACTIVE',
+        pausedByAppealId: null,
+        bannedUntil: EXTENDED_AFTER_REJECT,
+      }),
+    ]);
+    expect(resumedExtended.kind).toBe('ACTIVE');
+    if (resumedExtended.kind === 'ACTIVE') {
+      expect(resumedExtended.restriction.bannedUntil).toBe(EXTENDED_AFTER_REJECT);
+      expect(resumedExtended.restriction.pausedByAppealId).toBeUndefined();
     }
-
-    const clearedState = deriveStudentRestrictionState({
-      notifications: [makeNotification({ createdAt: '2026-12-16T10:00:00Z' })],
-      appeals: [],
-      runtimePenalty: {
-        restrictionId: RESTRICTION_UUID,
-        sourceEventId: EVENT_UUID_1,
-        bannedUntil: FUTURE_2,
-        detectedAtMs: NOW - 5_000,
-      },
-      clearedAtMs: NOW - 1_000,
-      nowMs: NOW,
-    });
-    expect(clearedState).toEqual({ kind: 'NONE' });
   });
 
-  it('transitions runtime penalty to PAUSED when a post-detection PENDING appeal exists', () => {
-    const state = deriveStudentRestrictionState({
-      notifications: [],
-      appeals: [makeAppeal({ status: 'PENDING', createdAt: '2026-12-16T11:59:59Z' })],
-      runtimePenalty: {
-        restrictionId: RESTRICTION_UUID,
-        sourceEventId: EVENT_UUID_1,
+  it('trusts server ACTIVE/PAUSED status even when browser Date.now() is skewed past bannedUntil (R9)', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-15T00:00:00Z'));
+
+    const active = deriveStudentRestrictionState([
+      makeRestriction({ status: 'ACTIVE', bannedUntil: FUTURE_1 }),
+    ]);
+    expect(active.kind).toBe('ACTIVE');
+
+    const paused = deriveStudentRestrictionState([
+      makeRestriction({
+        status: 'PAUSED',
+        pausedByAppealId: 'appeal-1',
         bannedUntil: FUTURE_1,
-        detectedAtMs: Date.parse('2026-12-16T11:00:00Z'),
-      },
-      nowMs: NOW,
-    });
-    expect(state.kind).toBe('PAUSED');
+      }),
+    ]);
+    expect(paused.kind).toBe('PAUSED');
   });
 
   it('maps lift restriction errors cleanly across 400, 403, 404, 409, and network failures', () => {
