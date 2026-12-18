@@ -7,6 +7,7 @@ import { router } from '../app/router';
 import { AuthProvider, RequireRole } from '../features/auth/AuthContext';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
+import { AdminExportPage } from '../features/events/AdminExportPage';
 
 interface RouteNode {
   path?: string;
@@ -20,12 +21,15 @@ function findLayoutChild(path: string): RouteNode | undefined {
   return layout?.children?.find((route) => route.path === path);
 }
 
-function renderProtectedImportsRoute(userInfo: {
-  id: string;
-  loginId: string;
-  fullName: string;
-  roles: string[];
-} | null) {
+function renderProtectedAdminRoute(
+  initialEntry: '/admin/imports' | '/admin/exports',
+  userInfo: {
+    id: string;
+    loginId: string;
+    fullName: string;
+    roles: string[];
+  } | null
+) {
   sessionStorage.clear();
   if (userInfo) {
     sessionStorage.setItem('qnu_events_access_token', 'test-token');
@@ -44,7 +48,7 @@ function renderProtectedImportsRoute(userInfo: {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/admin/imports']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <AuthProvider>
           <Routes>
             <Route
@@ -52,6 +56,14 @@ function renderProtectedImportsRoute(userInfo: {
               element={
                 <RequireRole roles={['SYSTEM_ADMIN']}>
                   <div data-testid="admin-imports-content">Admin Imports</div>
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/admin/exports"
+              element={
+                <RequireRole roles={['SYSTEM_ADMIN']}>
+                  <div data-testid="admin-exports-content">Admin Exports</div>
                 </RequireRole>
               }
             />
@@ -86,17 +98,30 @@ describe('admin routes & RBAC guards', () => {
     expect(route?.element?.props.children?.type).toBe(AdminImporterPage);
   });
 
+  it('renders the admin export page at /admin/exports behind a SYSTEM_ADMIN role guard', () => {
+    const route = findLayoutChild('admin/exports');
+
+    expect(route?.element?.type).toBe(RequireRole);
+    expect(route?.element?.props.roles).toEqual(['SYSTEM_ADMIN']);
+    expect(route?.element?.props.children?.type).toBe(AdminExportPage);
+  });
+
   it('keeps the unauthorized page reachable inside the layout', () => {
     expect(findLayoutChild('unauthorized')).toBeDefined();
   });
 
   it('redirects unauthenticated visitors on /admin/imports to /login', async () => {
-    renderProtectedImportsRoute(null);
+    renderProtectedAdminRoute('/admin/imports', null);
+    expect(await screen.findByTestId('login-page')).toBeInTheDocument();
+  });
+
+  it('redirects unauthenticated visitors on /admin/exports to /login', async () => {
+    renderProtectedAdminRoute('/admin/exports', null);
     expect(await screen.findByTestId('login-page')).toBeInTheDocument();
   });
 
   it('redirects non-SYSTEM_ADMIN roles on /admin/imports to /unauthorized', async () => {
-    renderProtectedImportsRoute({
+    renderProtectedAdminRoute('/admin/imports', {
       id: 'owner-1',
       loginId: 'owner01',
       fullName: 'Event Owner',
@@ -105,13 +130,36 @@ describe('admin routes & RBAC guards', () => {
     expect(await screen.findByTestId('unauthorized-page')).toBeInTheDocument();
   });
 
+  it.each([['STUDENT'], ['CLASS_REPRESENTATIVE'], ['CVHT'], ['EVENT_OWNER']])(
+    'redirects %s on /admin/exports to /unauthorized',
+    async (role) => {
+      renderProtectedAdminRoute('/admin/exports', {
+        id: 'user-1',
+        loginId: 'user01',
+        fullName: 'Non Admin',
+        roles: [role],
+      });
+      expect(await screen.findByTestId('unauthorized-page')).toBeInTheDocument();
+    }
+  );
+
   it('allows SYSTEM_ADMIN to access /admin/imports', async () => {
-    renderProtectedImportsRoute({
+    renderProtectedAdminRoute('/admin/imports', {
       id: 'admin-1',
       loginId: 'sysadmin',
       fullName: 'System Admin',
       roles: ['SYSTEM_ADMIN'],
     });
     expect(await screen.findByTestId('admin-imports-content')).toBeInTheDocument();
+  });
+
+  it('allows SYSTEM_ADMIN to access /admin/exports', async () => {
+    renderProtectedAdminRoute('/admin/exports', {
+      id: 'admin-1',
+      loginId: 'sysadmin',
+      fullName: 'System Admin',
+      roles: ['SYSTEM_ADMIN'],
+    });
+    expect(await screen.findByTestId('admin-exports-content')).toBeInTheDocument();
   });
 });

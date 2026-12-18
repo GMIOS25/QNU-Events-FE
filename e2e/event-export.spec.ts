@@ -43,6 +43,14 @@ const CVHT_USER: MockUser = {
   classId: null,
 };
 
+const ADMIN_USER: MockUser = {
+  id: 'admin-uuid-63',
+  loginId: 'admin01',
+  fullName: 'Quản Trị Viên QNU',
+  roles: ['SYSTEM_ADMIN'],
+  classId: null,
+};
+
 const EVENT_PUBLISHED: EventDetail = {
   id: 'evt-63-pub',
   title: 'Hội thảo An toàn Dữ liệu QNU 2026',
@@ -127,6 +135,20 @@ async function seedAuthAndCommonRoutes(page: Page, user: MockUser, events: Event
           code: 'K49CNTT1',
           name: 'Công nghệ thông tin K49A',
           facultyName: 'Khoa Công nghệ thông tin',
+        },
+      ]),
+    });
+  });
+
+  await page.route('**/api/v1/exports/departments', async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+          code: 'CNTT',
+          name: 'Khoa Công nghệ thông tin',
         },
       ]),
     });
@@ -537,5 +559,121 @@ test.describe('Event Attendance Export Modal & RBAC [QE-63]', () => {
     expect(overflow.pageScrollWidth).toBeLessThanOrEqual(overflow.pageClientWidth);
     expect(overflow.modalScrollWidth).toBeLessThanOrEqual(overflow.modalClientWidth);
     expect(pageErrors).toHaveLength(0);
+  });
+
+  test('Scenario 6: SYSTEM_ADMIN navigates to /admin/exports, filters events across owners, exports XLSX with departmentId, and non-admins are redirected', async ({ page }) => {
+    const foreignDraftEvent = {
+      id: 'evt-63-foreign-draft',
+      title: 'Sự kiện Khoa Toán (Nháp Owner 2)',
+      status: 'DRAFT',
+      startAt: '2026-12-25T07:00:00Z',
+      endAt: '2026-12-25T09:00:00Z',
+      location: 'Phòng C101',
+      activityType: 'Hội thảo học thuật',
+      activityPoints: 5,
+      quotaTotal: 80,
+      registeredCount: 3,
+    };
+
+    const allAdminEvents = [
+      {
+        id: EVENT_PUBLISHED.id,
+        title: EVENT_PUBLISHED.title,
+        status: EVENT_PUBLISHED.status,
+        startAt: EVENT_PUBLISHED.startAt,
+        endAt: EVENT_PUBLISHED.endAt,
+        location: EVENT_PUBLISHED.location,
+        activityType: EVENT_PUBLISHED.activityType,
+        activityPoints: EVENT_PUBLISHED.activityPoints,
+        quotaTotal: EVENT_PUBLISHED.quotaTotal,
+        registeredCount: EVENT_PUBLISHED.registeredCount,
+      },
+      foreignDraftEvent,
+    ];
+
+    await seedAuthAndCommonRoutes(page, ADMIN_USER);
+    await page.route('**/api/v1/admin/class-assignments*', async (route: Route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.route('**/api/v1/admin/exports/events*', async (route: Route) => {
+      const url = new URL(route.request().url());
+      const statusParam = url.searchParams.get('status');
+      const qParam = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const filtered = allAdminEvents.filter((evt) => {
+        if (statusParam && evt.status !== statusParam) return false;
+        if (qParam && !evt.title.toLowerCase().includes(qParam)) return false;
+        return true;
+      });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          content: filtered,
+          totalElements: filtered.length,
+          totalPages: filtered.length > 0 ? 1 : 0,
+          size: 12,
+          number: 0,
+        }),
+      });
+    });
+
+    const capturedParams: Array<Record<string, string>> = [];
+    await page.route(`**/api/v1/events/${foreignDraftEvent.id}/export*`, async (route: Route) => {
+      const url = new URL(route.request().url());
+      capturedParams.push(Object.fromEntries(url.searchParams.entries()));
+      const xlsxMagic = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+      await route.fulfill({
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'Content-Disposition': `attachment; filename="event-${foreignDraftEvent.id}-attendance.xlsx"`,
+          'X-Export-Row-Count': '3',
+          'Access-Control-Expose-Headers': EXPOSE_HEADERS,
+        },
+        body: xlsxMagic,
+      });
+    });
+
+    await page.goto('/admin/assignments');
+    const adminExportNav = page.getByRole('link', { name: 'Xuất điểm danh' });
+    await expect(adminExportNav).toBeVisible();
+    await adminExportNav.click();
+
+    await expect(page).toHaveURL(/\/admin\/exports$/);
+    await expect(page.getByRole('heading', { name: 'Xuất báo cáo điểm danh' })).toBeVisible();
+    await expect(page.getByText(EVENT_PUBLISHED.title)).toBeVisible();
+    await expect(page.getByText(foreignDraftEvent.title)).toBeVisible();
+
+    await page.getByLabel('Trạng thái sự kiện').selectOption('DRAFT');
+    await page.getByLabel('Tìm kiếm sự kiện theo tên tiêu đề').fill('Khoa Toán');
+    await expect(page.getByText(foreignDraftEvent.title)).toBeVisible();
+    await expect(page.getByText(EVENT_PUBLISHED.title)).toHaveCount(0);
+
+    await page.getByRole('button', { name: `Xuất điểm danh: ${foreignDraftEvent.title}` }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByRole('radio', { name: /Excel \(\.xlsx\)/i }).check();
+    await dialog.getByLabel('Khoa / Đơn vị').selectOption('dddddddd-dddd-dddd-dddd-dddddddddddd');
+
+    const downloadPromise = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: /Tải xuống báo cáo/i }).click();
+    const download = await downloadPromise;
+
+    expect(download.suggestedFilename()).toBe(`event-${foreignDraftEvent.id}-attendance.xlsx`);
+    const bytes = await readDownloadedBytes(download);
+    expect(bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    await expect(dialog).toContainText('Đã xuất 3 dòng dữ liệu');
+    expect(capturedParams[0]).toEqual({
+      format: 'xlsx',
+      departmentId: 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+    });
+
+    // Non-admin users navigating directly to /admin/exports must be redirected to /unauthorized
+    for (const nonAdmin of [STUDENT_USER, OWNER_USER]) {
+      await seedAuthAndCommonRoutes(page, nonAdmin);
+      await page.goto('/admin/exports');
+      await expect(page).toHaveURL(/\/unauthorized$/);
+    }
   });
 });

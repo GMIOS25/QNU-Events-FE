@@ -26,6 +26,7 @@ import {
   Upload,
   ScrollText,
   Users,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -70,6 +71,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
   const isAssignmentsActive = pathname === '/admin/assignments';
   const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
+  const isExportsActive = pathname === '/admin/exports' || pathname.startsWith('/admin/exports/');
   const isAuditLogsActive = pathname === '/admin/audit-logs';
   const isUsersActive = pathname === '/admin/users';
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
@@ -237,6 +239,14 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               >
                 <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Nhật ký kiểm toán</span>
+              </Link>
+              <Link
+                to="/admin/exports"
+                onClick={onNavigate}
+                className={navLinkClass(isExportsActive)}
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Xuất điểm danh</span>
               </Link>
             </div>
           </div>
@@ -595,6 +605,17 @@ export const Layout: React.FC = () => {
             >
               <ScrollText className="w-5 h-5" aria-hidden="true" />
               <span>Nhật ký</span>
+            </Link>
+            <Link
+              to="/admin/exports"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/exports')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
+              <span>Xuất báo cáo</span>
             </Link>
           </>
         )}

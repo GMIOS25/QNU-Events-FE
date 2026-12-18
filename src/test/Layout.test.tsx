@@ -36,6 +36,7 @@ function renderLayout(initialEntry = '/events') {
           <Route path="calendar" element={<div>Trang lịch</div>} />
           <Route path="admin/assignments" element={<div>Trang phân công</div>} />
           <Route path="admin/imports" element={<div>Trang nhập dữ liệu</div>} />
+          <Route path="admin/exports" element={<div>Trang xuất báo cáo</div>} />
         </Route>
       </Routes>
     </MemoryRouter>
@@ -142,7 +143,34 @@ describe('Layout navigation', () => {
     expect(hrefs).toContain('/admin/assignments');
     expect(hrefs).toContain('/admin/imports');
     expect(hrefs).toContain('/admin/audit-logs');
+    expect(hrefs).toContain('/admin/exports');
   });
+
+  it('[QE-63] shows the admin export link only to SYSTEM_ADMIN in sidebar and mobile navigation', () => {
+    setUserRoles(['SYSTEM_ADMIN']);
+    renderLayout('/admin/exports');
+
+    const exportLink = screen.getByRole('link', { name: 'Xuất điểm danh' });
+    expect(exportLink).toHaveAttribute('href', '/admin/exports');
+    expect(exportLink.className).toContain(ACTIVE_LINK_CLASS);
+
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+    expect(within(mobileNav).getByRole('link', { name: 'Xuất báo cáo' })).toHaveAttribute(
+      'href',
+      '/admin/exports'
+    );
+  });
+
+  it.each<[UserRole]>([['STUDENT'], ['CLASS_REPRESENTATIVE'], ['CVHT'], ['EVENT_OWNER']])(
+    '[QE-63] hides the admin export link from %s',
+    (role) => {
+      setUserRoles([role]);
+      renderLayout();
+
+      expect(screen.queryByRole('link', { name: 'Xuất điểm danh' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Xuất báo cáo' })).not.toBeInTheDocument();
+    }
+  );
 
   it.each<[UserRole]>([['STUDENT'], ['EVENT_OWNER'], ['CVHT']])(
     '[QE-105] shows the calendar link to %s and marks it while the calendar is open',
