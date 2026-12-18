@@ -36,6 +36,7 @@ import { DEFAULT_GPS_RADIUS_METERS } from '../attendance/gpsUtils';
 import { describePoolScope, poolNotes } from './poolUtils';
 import { eventDetailQueryKey, usePerspective } from './perspective';
 import { PerspectiveSwitch } from './PerspectiveSwitch';
+import { StudentRestrictionBanner } from '../restrictions/StudentRestrictionBanner';
 
 function FactTile({
   icon,
@@ -279,6 +280,8 @@ export const EventDetailPage: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       {topBar(ownerActions)}
+
+      <StudentRestrictionBanner enabled={isStudent} context="event-detail" className="mb-6" />
 
       {actionError && (
         <div className="mb-6">

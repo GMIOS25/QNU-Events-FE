@@ -15,6 +15,7 @@ import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
 import { AuditLogPage } from '../features/audit/AuditLogPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
+import { OwnerRestrictionLiftPage } from '../features/restrictions/OwnerRestrictionLiftPage';
 
 const RoleHomeRedirect = () => {
   const { user } = useAuth();
@@ -135,6 +136,15 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['EVENT_OWNER']}>
             <AppealReviewPage key="EVENT_OWNER" role="EVENT_OWNER" />
+          </RequireRole>
+        ),
+      },
+      {
+        // UC014 / QE-14: Event Owner gỡ chế tài no-show thủ công
+        path: 'owner/restrictions',
+        element: (
+          <RequireRole roles={['EVENT_OWNER']}>
+            <OwnerRestrictionLiftPage />
           </RequireRole>
         ),
       },

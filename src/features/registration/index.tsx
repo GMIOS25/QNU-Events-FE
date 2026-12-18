@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   cancelRegistration,
@@ -26,6 +27,11 @@ import { useNow } from '../../lib/useNow';
 import { createIdempotencyKey } from '../../lib/idempotency';
 import { ApiErrorException } from '../../api/client';
 import type { EventDetail, MyRegistrationResponse } from '../events/types';
+import {
+  formatPenalizedErrorMessage,
+  parsePenalizedDetails,
+} from '../restrictions/restrictionRules';
+import type { StudentPenalizedDetails } from '../restrictions/types';
 
 export interface RegistrationSlotProps {
   eventId: string;
@@ -38,6 +44,7 @@ interface ExtractedRegistrationError {
   status?: number;
   code?: string;
   apiMessage?: string;
+  details?: Record<string, unknown>;
 }
 
 function extractRegistrationError(err: unknown): ExtractedRegistrationError {
@@ -46,6 +53,7 @@ function extractRegistrationError(err: unknown): ExtractedRegistrationError {
       status: err.status,
       code: err.apiError?.code || err.message,
       apiMessage: err.apiError?.message,
+      details: err.apiError?.details,
     };
   }
   if (typeof err === 'object' && err !== null) {
@@ -57,8 +65,12 @@ function extractRegistrationError(err: unknown): ExtractedRegistrationError {
         : undefined;
     const apiCode = typeof apiError?.code === 'string' ? apiError.code : undefined;
     const apiMessage = typeof apiError?.message === 'string' ? apiError.message : undefined;
+    const apiDetails =
+      typeof apiError?.details === 'object' && apiError.details !== null
+        ? (apiError.details as Record<string, unknown>)
+        : undefined;
     const errorMessage = typeof record.message === 'string' ? record.message : undefined;
-    return { status, code: apiCode || errorMessage, apiMessage };
+    return { status, code: apiCode || errorMessage, apiMessage, details: apiDetails };
   }
   return {};
 }
@@ -69,12 +81,14 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
   onRegistered,
   onCancelled,
 }) => {
+  const inRouter = useInRouterContext();
   const { isStudentView: isStudent } = usePerspective();
   const queryClient = useQueryClient();
   const nowMs = useNow(15_000);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
+  const [penalizedDetails, setPenalizedDetails] = useState<StudentPenalizedDetails | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [serverCutoffBlocked, setServerCutoffBlocked] = useState(false);
@@ -125,7 +139,9 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
       pendingIdempotencyKeyRef.current = null;
       setErrorMessage(null);
       setErrorCode(undefined);
+      setPenalizedDetails(null);
       setServerCutoffBlocked(false);
+      queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
       setSuccessMessage(
         data.status === 'WAITING_LIST'
           ? 'Bạn đã được thêm vào danh sách chờ.'
@@ -145,26 +161,32 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
     },
     onError: (err: unknown) => {
       setSuccessMessage(null);
-      const { status: httpStatus, code, apiMessage } = extractRegistrationError(err);
+      const { status: httpStatus, code, apiMessage, details } = extractRegistrationError(err);
       if (httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500) {
         pendingIdempotencyKeyRef.current = null;
       }
 
       let msg = apiMessage || 'Không thể đăng ký tham gia sự kiện.';
       if (code === 'STUDENT_PENALIZED') {
-        msg = 'Tài khoản của bạn đang bị hạn chế đăng ký do vắng mặt (no-show) ở sự kiện trước.';
-      } else if (code === 'REGISTRATION_CLOSED') {
-        msg = 'Đã hết thời hạn đăng ký hoặc Ban tổ chức đã đóng đăng ký sự kiện.';
-      } else if (code === 'NOT_IN_AUDIENCE') {
-        msg = 'Sự kiện không áp dụng cho lớp của bạn.';
-      } else if (code === 'EVENT_NOT_PUBLISHED') {
-        msg = 'Sự kiện chưa được công bố.';
-      } else if (code === 'VALIDATION_FAILED') {
-        msg = apiMessage || 'Yêu cầu đăng ký không hợp lệ.';
-      } else if (code === 'FORBIDDEN') {
-        msg = apiMessage || 'Tài khoản của bạn không có quyền đăng ký sự kiện này.';
-      } else if (code === 'CAPACITY_FULL') {
-        msg = 'Sự kiện đã hết suất tham gia.';
+        const parsed = parsePenalizedDetails(details);
+        setPenalizedDetails(parsed);
+        queryClient.invalidateQueries({ queryKey: ['my-restrictions'] });
+        msg = formatPenalizedErrorMessage(parsed);
+      } else {
+        setPenalizedDetails(null);
+        if (code === 'REGISTRATION_CLOSED') {
+          msg = 'Đã hết thời hạn đăng ký hoặc Ban tổ chức đã đóng đăng ký sự kiện.';
+        } else if (code === 'NOT_IN_AUDIENCE') {
+          msg = 'Sự kiện không áp dụng cho lớp của bạn.';
+        } else if (code === 'EVENT_NOT_PUBLISHED') {
+          msg = 'Sự kiện chưa được công bố.';
+        } else if (code === 'VALIDATION_FAILED') {
+          msg = apiMessage || 'Yêu cầu đăng ký không hợp lệ.';
+        } else if (code === 'FORBIDDEN') {
+          msg = apiMessage || 'Tài khoản của bạn không có quyền đăng ký sự kiện này.';
+        } else if (code === 'CAPACITY_FULL') {
+          msg = 'Sự kiện đã hết suất tham gia.';
+        }
       }
       setErrorMessage(msg);
       setErrorCode(code);
@@ -299,8 +321,42 @@ const RegistrationSlotContent: React.FC<RegistrationSlotProps> = ({
             onDismiss={() => {
               setErrorMessage(null);
               setErrorCode(undefined);
+              setPenalizedDetails(null);
             }}
           />
+          {errorCode === 'STUDENT_PENALIZED' &&
+            penalizedDetails &&
+            (penalizedDetails.restrictionId || penalizedDetails.sourceEventId || inRouter) && (
+              <div
+                data-testid="penalized-details-strip"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs text-rose-800"
+              >
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                  {penalizedDetails.restrictionId && (
+                    <span>
+                      Mã chế tài:{' '}
+                      <code className="font-mono break-all">{penalizedDetails.restrictionId}</code>
+                    </span>
+                  )}
+                  {penalizedDetails.sourceEventId && inRouter && (
+                    <Link
+                      to={`/events/${penalizedDetails.sourceEventId}`}
+                      className="font-semibold underline hover:text-rose-950"
+                    >
+                      Xem sự kiện nguồn
+                    </Link>
+                  )}
+                </div>
+                {inRouter && (
+                  <Link
+                    to="/history"
+                    className="font-semibold underline hover:text-rose-950 shrink-0"
+                  >
+                    Xem lịch sử &amp; gửi khiếu nại
+                  </Link>
+                )}
+              </div>
+            )}
         </div>
       )}
 

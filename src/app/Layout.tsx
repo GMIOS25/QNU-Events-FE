@@ -22,6 +22,7 @@ import {
   GraduationCap,
   ClipboardList,
   MessageSquareWarning,
+  ShieldOff,
   Upload,
   ScrollText,
 } from 'lucide-react';
@@ -71,6 +72,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isAuditLogsActive = pathname === '/admin/audit-logs';
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
   const isOwnerAppealsActive = pathname === '/owner/appeals';
+  const isOwnerRestrictionsActive = pathname === '/owner/restrictions';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -153,10 +155,20 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 </Link>
               )}
               {isOwner && (
-                <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
-                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Phúc khảo & miễn no-show</span>
-                </Link>
+                <>
+                  <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
+                    <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Phúc khảo & miễn no-show</span>
+                  </Link>
+                  <Link
+                    to="/owner/restrictions"
+                    onClick={onNavigate}
+                    className={navLinkClass(isOwnerRestrictionsActive)}
+                  >
+                    <ShieldOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Gỡ chế tài no-show</span>
+                  </Link>
+                </>
               )}
             </div>
           </div>

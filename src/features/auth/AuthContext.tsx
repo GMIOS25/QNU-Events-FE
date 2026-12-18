@@ -292,6 +292,10 @@ export function useAuth() {
   return context;
 }
 
+export function useOptionalAuth(): AuthContextType | null {
+  return useContext(AuthContext) ?? null;
+}
+
 export interface RequireRoleProps {
   roles?: UserRole[];
   children: React.ReactNode;
