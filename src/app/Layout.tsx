@@ -25,6 +25,7 @@ import {
   ShieldOff,
   Upload,
   ScrollText,
+  Users,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -70,6 +71,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   const isAssignmentsActive = pathname === '/admin/assignments';
   const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
   const isAuditLogsActive = pathname === '/admin/audit-logs';
+  const isUsersActive = pathname === '/admin/users';
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
   const isOwnerAppealsActive = pathname === '/owner/appeals';
   const isOwnerRestrictionsActive = pathname === '/owner/restrictions';
@@ -208,6 +210,10 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               QUẢN TRỊ
             </p>
             <div className="space-y-1">
+              <Link to="/admin/users" onClick={onNavigate} className={navLinkClass(isUsersActive)}>
+                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Tài khoản & quyền</span>
+              </Link>
               <Link
                 to="/admin/assignments"
                 onClick={onNavigate}
@@ -548,6 +554,15 @@ export const Layout: React.FC = () => {
 
         {isAdmin && (
           <>
+            <Link
+              to="/admin/users"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname === '/admin/users' ? 'text-[#0789B7]' : 'text-[#73899B]'
+              }`}
+            >
+              <Users className="w-5 h-5" aria-hidden="true" />
+              <span>Tài khoản</span>
+            </Link>
             <Link
               to="/admin/assignments"
               className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${

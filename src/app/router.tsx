@@ -12,6 +12,7 @@ import { CalendarPage } from '../features/events/CalendarPage';
 import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
+import { AdminUsersPage } from '../features/admin/AdminUsersPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
 import { AuditLogPage } from '../features/audit/AuditLogPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
@@ -118,6 +119,15 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['SYSTEM_ADMIN']}>
             <AuditLogPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // UC002 / QE-35: quản trị tài khoản (tra cứu, cấp/gỡ vai trò, khóa/mở khóa)
+        path: 'admin/users',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <AdminUsersPage />
           </RequireRole>
         ),
       },
