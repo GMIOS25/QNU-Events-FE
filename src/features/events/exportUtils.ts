@@ -351,7 +351,8 @@ export function describeExportApiError(err: unknown): {
  */
 export function summarizeActiveExportFilters(
   filters: EventAttendanceExportFilters,
-  classLabel?: string
+  classLabel?: string,
+  departmentLabel?: string
 ): string[] {
   const parts: string[] = [];
   if (filters.status) {
@@ -367,7 +368,7 @@ export function summarizeActiveExportFilters(
     parts.push(`Lớp: ${classLabel || filters.classId.trim()}`);
   }
   if (filters.departmentId?.trim()) {
-    parts.push(`Khoa: ${filters.departmentId.trim()}`);
+    parts.push(`Khoa: ${departmentLabel || filters.departmentId.trim()}`);
   }
   if (filters.q?.trim()) {
     parts.push(`Từ khóa: "${filters.q.trim()}"`);

@@ -10,6 +10,7 @@ import type { EventAttendanceExportResult } from '../features/events/exportUtils
 vi.mock('../api/exports', () => ({
   exportEventAttendance: vi.fn(),
   fetchExportClasses: vi.fn(),
+  fetchExportDepartments: vi.fn(),
 }));
 
 const SAMPLE_EVENTS: ExportableEventOption[] = [
@@ -60,9 +61,14 @@ describe('EventExportModal [QE-63]', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(exportsApi.fetchExportClasses).mockResolvedValue([
+    vi.mocked(exportsApi.exportEventAttendance).mockReset();
+    vi.mocked(exportsApi.fetchExportClasses).mockReset().mockResolvedValue([
       { id: '11111111-1111-1111-1111-111111111111', code: 'K49CNTT1', name: 'CNTT K49 A', facultyName: 'CNTT' },
       { id: '22222222-2222-2222-2222-222222222222', code: 'K49SP1', name: 'Sư phạm K49 A', facultyName: 'SP' },
+    ]);
+    vi.mocked(exportsApi.fetchExportDepartments).mockReset().mockResolvedValue([
+      { id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', code: 'CNTT', name: 'Khoa Công nghệ thông tin' },
+      { id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', code: 'SP', name: 'Khoa Sư phạm' },
     ]);
     createObjectURLSpy = vi.fn(() => 'blob:mock-export');
     revokeObjectURLSpy = vi.fn();
@@ -106,7 +112,7 @@ describe('EventExportModal [QE-63]', () => {
     expect(await screen.findByRole('option', { name: 'K49FB — Lớp Fallback' })).toBeInTheDocument();
   });
 
-  it('submits unified filters + XLSX/CSV format with Vietnamese keyword and triggers download', async () => {
+  it('submits unified filters + XLSX/CSV format with departmentId and Vietnamese keyword and triggers download', async () => {
     const mockResult: EventAttendanceExportResult = {
       blob: new Blob([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -120,6 +126,7 @@ describe('EventExportModal [QE-63]', () => {
 
     renderModal();
     await screen.findByRole('option', { name: /K49CNTT1/ });
+    await screen.findByRole('option', { name: /CNTT — Khoa Công nghệ thông tin/ });
 
     fireEvent.change(screen.getByLabelText('Sự kiện cần xuất'), { target: { value: 'evt-2' } });
     fireEvent.click(screen.getByRole('radio', { name: /Excel \(\.xlsx\)/i }));
@@ -129,6 +136,10 @@ describe('EventExportModal [QE-63]', () => {
     fireEvent.change(screen.getByLabelText('Lớp sinh hoạt'), {
       target: { value: '11111111-1111-1111-1111-111111111111' },
     });
+    fireEvent.change(screen.getByLabelText('Khoa / Đơn vị'), {
+      target: { value: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' },
+    });
+    expect(screen.getByText('Khoa: CNTT — Khoa Công nghệ thông tin')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Tìm theo MSSV hoặc họ tên'), {
       target: { value: '  Nguyễn Văn Đạt  ' },
     });
@@ -144,7 +155,7 @@ describe('EventExportModal [QE-63]', () => {
           attendance: 'ACCEPTED',
           method: 'GPS',
           classId: '11111111-1111-1111-1111-111111111111',
-          departmentId: undefined,
+          departmentId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
           q: 'Nguyễn Văn Đạt',
         },
         expect.objectContaining({ signal: expect.any(AbortSignal) })
@@ -155,6 +166,127 @@ describe('EventExportModal [QE-63]', () => {
     expect(await screen.findByText(/Đã xuất/i)).toHaveTextContent(
       'Đã xuất 28 dòng dữ liệu → event-evt-2-attendance.xlsx.'
     );
+  });
+
+  it('degrades gracefully when /api/v1/exports/departments fails and clears departmentId on reset', async () => {
+    vi.mocked(exportsApi.fetchExportDepartments).mockRejectedValueOnce(new Error('Network down'));
+    renderModal({
+      initialFilters: { departmentId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' },
+    });
+
+    const deptSelect = screen.getByLabelText('Khoa / Đơn vị');
+    expect(within(deptSelect).getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByText('Khoa: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại bộ lọc' }));
+    expect(deptSelect).toHaveValue('');
+    expect(screen.queryByText(/Khoa:/)).not.toBeInTheDocument();
+  });
+
+  it('keeps second export loading intact when an earlier cancelled request settles afterwards (F-03 race)', async () => {
+    let resolveFirst!: (value: EventAttendanceExportResult) => void;
+    let rejectFirst!: (reason?: unknown) => void;
+    let resolveSecond!: (value: EventAttendanceExportResult) => void;
+    let resolveThird!: (value: EventAttendanceExportResult) => void;
+
+    vi.mocked(exportsApi.exportEventAttendance)
+      .mockImplementationOnce(
+        () =>
+          new Promise<EventAttendanceExportResult>((resolve, reject) => {
+            resolveFirst = resolve;
+            rejectFirst = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<EventAttendanceExportResult>((resolve) => {
+            resolveSecond = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<EventAttendanceExportResult>((resolve, reject) => {
+            resolveFirst = resolve;
+            rejectFirst = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<EventAttendanceExportResult>((resolve) => {
+            resolveThird = resolve;
+          })
+      );
+
+    renderModal();
+
+    // Variant A: Request 1 cancelled, Request 2 started immediately, stale Request 1 rejects later
+    fireEvent.click(screen.getByRole('button', { name: /Tải xuống báo cáo/i }));
+    await screen.findByText(/Đang tạo và tải báo cáo từ máy chủ/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy tải xuống' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Tải xuống báo cáo/i }));
+    expect(screen.getByRole('button', { name: /Đang xuất báo cáo/i })).toBeDisabled();
+
+    await act(async () => {
+      rejectFirst(new Error('late network error after cancel'));
+    });
+
+    // Must STILL be loading Request 2 with no error banner!
+    expect(screen.getByRole('button', { name: /Đang xuất báo cáo/i })).toBeDisabled();
+    expect(screen.getByText(/Đang tạo và tải báo cáo từ máy chủ/i)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(clickSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSecond({
+        blob: new Blob(['ok-2']),
+        filename: 'event-evt-1-attendance.csv',
+        rowCount: 12,
+        format: 'csv',
+        contentType: 'text/csv;charset=UTF-8',
+      });
+    });
+
+    expect(await screen.findByText(/Đã xuất/i)).toHaveTextContent(
+      'Đã xuất 12 dòng dữ liệu → event-evt-1-attendance.csv.'
+    );
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // Variant B: Request 3 cancelled, Request 4 started immediately, stale Request 3 resolves later
+    fireEvent.click(screen.getByRole('button', { name: /Tải xuống báo cáo/i }));
+    await screen.findByText(/Đang tạo và tải báo cáo từ máy chủ/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy tải xuống' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Tải xuống báo cáo/i }));
+    expect(screen.getByRole('button', { name: /Đang xuất báo cáo/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveFirst({
+        blob: new Blob(['stale-resolve']),
+        filename: 'stale.csv',
+        rowCount: 99,
+        format: 'csv',
+        contentType: 'text/csv;charset=UTF-8',
+      });
+    });
+
+    expect(screen.getByRole('button', { name: /Đang xuất báo cáo/i })).toBeDisabled();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveThird({
+        blob: new Blob(['ok-4']),
+        filename: 'event-evt-1-attendance.csv',
+        rowCount: 44,
+        format: 'csv',
+        contentType: 'text/csv;charset=UTF-8',
+      });
+    });
+
+    expect(await screen.findByText(/Đã xuất/i)).toHaveTextContent(
+      'Đã xuất 44 dòng dữ liệu → event-evt-1-attendance.csv.'
+    );
+    expect(clickSpy).toHaveBeenCalledTimes(2);
   });
 
   it('handles empty dataset (X-Export-Row-Count: 0) with valid download and zero-row message', async () => {

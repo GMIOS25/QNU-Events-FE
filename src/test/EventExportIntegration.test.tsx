@@ -28,6 +28,7 @@ vi.mock('../api/events', () => ({
 vi.mock('../api/exports', () => ({
   exportEventAttendance: vi.fn(),
   fetchExportClasses: vi.fn(),
+  fetchExportDepartments: vi.fn(),
 }));
 
 vi.mock('../features/auth/AuthContext', () => ({
@@ -131,6 +132,7 @@ describe('Attendance export RBAC & screen integration [QE-63]', () => {
     vi.mocked(exportsApi.fetchExportClasses).mockResolvedValue([
       { id: 'cls-1', code: 'K49CNTT1', name: 'CNTT K49A', facultyName: 'CNTT' },
     ]);
+    vi.mocked(exportsApi.fetchExportDepartments).mockResolvedValue([]);
   });
 
   it('shows Export buttons on EventsPage for EVENT_OWNER and SYSTEM_ADMIN, and hides them for STUDENT/BCS/CVHT', async () => {

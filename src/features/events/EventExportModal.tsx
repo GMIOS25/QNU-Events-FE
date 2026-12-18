@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { exportEventAttendance, fetchExportClasses } from '../../api/exports';
+import { exportEventAttendance, fetchExportClasses, fetchExportDepartments } from '../../api/exports';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -118,6 +118,8 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
   const attendanceId = useId();
   const methodId = useId();
   const classId = useId();
+  const departmentSelectId = useId();
+  const departmentErrorId = useId();
   const keywordId = useId();
   const keywordErrorId = useId();
   const keywordCountId = useId();
@@ -152,6 +154,13 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
     retry: false,
   });
 
+  const departmentsQuery = useQuery({
+    queryKey: ['export-departments'],
+    queryFn: fetchExportDepartments,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
   const selectedEvent = useMemo(
     () => events.find((evt) => evt.id === selectedEventId) ?? events[0],
     [events, selectedEventId]
@@ -164,6 +173,11 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
     }
     return [...(selectedEvent?.audienceClasses ?? [])];
   }, [classesQuery.data, selectedEvent?.audienceClasses]);
+
+  const departmentOptions = useMemo(
+    () => departmentsQuery.data ?? [],
+    [departmentsQuery.data]
+  );
 
   const currentFilters: EventAttendanceExportFilters = useMemo(
     () => ({
@@ -185,6 +199,7 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
   );
   const keywordError = mergedFieldErrors.q;
   const classError = mergedFieldErrors.classId;
+  const departmentError = mergedFieldErrors.departmentId;
 
   const selectedClassLabel = useMemo(() => {
     if (!selectedClassId) return undefined;
@@ -192,9 +207,16 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
     return matched ? `${matched.code} — ${matched.name}` : selectedClassId;
   }, [classOptions, selectedClassId]);
 
+  const selectedDepartmentLabel = useMemo(() => {
+    const trimmed = departmentId.trim();
+    if (!trimmed) return undefined;
+    const matched = departmentOptions.find((dept) => dept.id === trimmed);
+    return matched ? `${matched.code} — ${matched.name}` : trimmed;
+  }, [departmentId, departmentOptions]);
+
   const activeFilterSummary = useMemo(
-    () => summarizeActiveExportFilters(currentFilters, selectedClassLabel),
-    [currentFilters, selectedClassLabel]
+    () => summarizeActiveExportFilters(currentFilters, selectedClassLabel, selectedDepartmentLabel),
+    [currentFilters, selectedClassLabel, selectedDepartmentLabel]
   );
 
   const hasActiveFilters = activeFilterSummary.length > 0;
@@ -270,7 +292,9 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
   };
 
   const handleCancelDownload = () => {
-    abortControllerRef.current?.abort();
+    const active = abortControllerRef.current;
+    abortControllerRef.current = null;
+    active?.abort();
     setIsExporting(false);
     setCancelledNotice('Đã hủy lượt tải xuống báo cáo.');
   };
@@ -298,7 +322,7 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
       const result = await exportEventAttendance(selectedEventId, currentFilters, {
         signal: controller.signal,
       });
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || abortControllerRef.current !== controller) {
         return;
       }
 
@@ -315,7 +339,11 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
       });
       onExportSuccess?.(result);
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err)) {
+      if (
+        controller.signal.aborted ||
+        abortControllerRef.current !== controller ||
+        isAbortError(err)
+      ) {
         return;
       }
       const mapped = describeExportApiError(err);
@@ -324,8 +352,8 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
+        setIsExporting(false);
       }
-      setIsExporting(false);
     }
   };
 
@@ -578,6 +606,39 @@ const EventExportModalDialog: React.FC<Omit<EventExportModalProps, 'open'>> = ({
                 </select>
                 {classError && (
                   <p className="text-xs font-medium text-red-600 mt-1">{classError}</p>
+                )}
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor={departmentSelectId}
+                  className="block text-xs font-medium text-slate-600 mb-1"
+                >
+                  Khoa / Đơn vị
+                </label>
+                <select
+                  id={departmentSelectId}
+                  value={departmentId}
+                  disabled={isExporting}
+                  aria-invalid={Boolean(departmentError)}
+                  aria-describedby={departmentError ? departmentErrorId : undefined}
+                  onChange={(e) => {
+                    setDepartmentId(e.target.value);
+                    clearFeedback();
+                  }}
+                  className={INPUT_CLASS}
+                >
+                  <option value="">Tất cả các khoa</option>
+                  {departmentOptions.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.code} — {dept.name}
+                    </option>
+                  ))}
+                </select>
+                {departmentError && (
+                  <p id={departmentErrorId} className="text-xs font-medium text-red-600 mt-1">
+                    {departmentError}
+                  </p>
                 )}
               </div>
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiErrorException, setOnUnauthorizedHandler, setTokenProvider } from '../api/client';
-import { exportEventAttendance, fetchExportClasses } from '../api/exports';
+import { exportEventAttendance, fetchAdminExportEvents, fetchExportClasses, fetchExportDepartments } from '../api/exports';
 import {
   APPROVED_EXPORT_COLUMNS,
   buildExportQueryParams,
@@ -162,6 +162,37 @@ describe('exports API & exportUtils [QE-63]', () => {
           JSON.stringify([{ id: 'c1', code: 'K49CNTT1', name: 'CNTT K49A', facultyName: 'CNTT' }]),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ id: 'd1', code: 'CNTT', name: 'Khoa Công nghệ thông tin' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            content: [
+              {
+                id: 'evt-admin-1',
+                title: 'Hội thảo AI QNU',
+                status: 'PUBLISHED',
+                startAt: '2026-12-20T07:00:00Z',
+                endAt: '2026-12-20T09:00:00Z',
+                location: 'Hội trường A',
+                activityType: 'Hội thảo khoa học',
+                activityPoints: 5,
+                quotaTotal: 100,
+                registeredCount: 55,
+              },
+            ],
+            totalElements: 1,
+            totalPages: 1,
+            size: 12,
+            number: 0,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
       );
 
     await expect(exportEventAttendance('evt-1', { format: 'csv' })).rejects.toMatchObject({
@@ -181,6 +212,20 @@ describe('exports API & exportUtils [QE-63]', () => {
     expect(classes).toEqual([
       { id: 'c1', code: 'K49CNTT1', name: 'CNTT K49A', facultyName: 'CNTT' },
     ]);
+
+    const departments = await fetchExportDepartments();
+    expect(departments).toEqual([
+      { id: 'd1', code: 'CNTT', name: 'Khoa Công nghệ thông tin' },
+    ]);
+
+    const adminEvents = await fetchAdminExportEvents({
+      q: '  Hội thảo  ',
+      status: 'PUBLISHED',
+      page: 0,
+      size: 12,
+    });
+    expect(adminEvents.totalElements).toBe(1);
+    expect(adminEvents.content[0]?.id).toBe('evt-admin-1');
   });
 
   it('evaluates RBAC visibility helper across all roles and dual-role perspectives', () => {
@@ -290,14 +335,15 @@ describe('exports API & exportUtils [QE-63]', () => {
           departmentId: 'dept-1',
           q: '465105',
         },
-        'K49CNTT1'
+        'K49CNTT1',
+        'CNTT — Khoa Công nghệ thông tin'
       )
     ).toEqual([
       'Đăng ký: Vắng mặt (no-show)',
       'Điểm danh: Chưa điểm danh',
       'Phương thức: GPS ngoại tuyến',
       'Lớp: K49CNTT1',
-      'Khoa: dept-1',
+      'Khoa: CNTT — Khoa Công nghệ thông tin',
       'Từ khóa: "465105"',
     ]);
 
