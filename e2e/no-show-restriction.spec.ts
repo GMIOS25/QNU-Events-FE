@@ -4,7 +4,7 @@ const RESTRICTION_ID = '11111111-2222-3333-4444-555555555555';
 const SOURCE_EVENT_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1';
 const TARGET_EVENT_ID = 'bbbbbbbb-cccc-dddd-eeee-fffffffffff2';
 const BANNED_UNTIL = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
-const NOTIF_CREATED_AT = new Date(Date.now() - 60_000).toISOString();
+const CREATED_AT = new Date(Date.now() - 60_000).toISOString();
 
 const STUDENT = {
   id: 'std-1',
@@ -21,6 +21,25 @@ const OWNER = {
   roles: ['EVENT_OWNER'],
   classId: null,
 };
+
+function makeRestrictionDto(
+  status: 'ACTIVE' | 'PAUSED' = 'ACTIVE',
+  pausedByAppealId: string | null = null
+) {
+  return {
+    id: RESTRICTION_ID,
+    studentId: STUDENT.id,
+    sourceEventId: SOURCE_EVENT_ID,
+    sourceEventTitle: 'Hội thảo Bỏ Lỡ',
+    bannedUntil: BANNED_UNTIL,
+    status,
+    pausedByAppealId,
+    liftedBy: null,
+    liftedReason: null,
+    liftedAt: null,
+    createdAt: CREATED_AT,
+  };
+}
 
 function buildEventSummary(id: string, title: string) {
   const startMs = Date.now() + 48 * 3600_000;
@@ -70,11 +89,25 @@ async function seedSession(page: Page, user: typeof STUDENT | typeof OWNER) {
 }
 
 test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
-  test('restricted STUDENT sees warning banner on /events, /events/:id, /history and receives 403 STUDENT_PENALIZED', async ({
+  test('restricted STUDENT sees ACTIVE banner from GET /api/v1/me/restrictions, receives 403 STUDENT_PENALIZED, and banner clears immediately after Owner lift even with old notification present', async ({
     page,
   }) => {
     await seedSession(page, STUDENT);
+    let serverRestrictions: Array<ReturnType<typeof makeRestrictionDto>> = [
+      makeRestrictionDto('ACTIVE'),
+    ];
+    let restrictionCalls = 0;
 
+    await page.route('**/api/v1/me/restrictions', (route) => {
+      restrictionCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(serverRestrictions),
+      });
+    });
+
+    // Giữ nguyên thông báo NOTIFY_NO_SHOW_RESTRICTED để chứng minh FE không tự suy diễn trạng thái từ notification (R9 Blocker #1)
     await page.route('**/api/v1/me/notifications*', (route) =>
       route.fulfill({
         status: 200,
@@ -94,7 +127,7 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
                 bannedUntil: BANNED_UNTIL,
               },
               readAt: null,
-              createdAt: NOTIF_CREATED_AT,
+              createdAt: CREATED_AT,
             },
           ],
           totalElements: 1,
@@ -102,20 +135,6 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
           size: 50,
           number: 0,
           unreadCount: 1,
-        }),
-      })
-    );
-
-    await page.route('**/api/v1/me/appeals*', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          content: [],
-          totalElements: 0,
-          totalPages: 0,
-          size: 50,
-          number: 0,
         }),
       })
     );
@@ -197,6 +216,119 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
     await page.getByRole('link', { name: /Gửi khiếu nại \/ Xin miễn phạt/i }).click();
     await expect(page).toHaveURL(/\/history/);
     await expect(page.getByTestId('student-restriction-banner')).toBeVisible();
+
+    // Owner gỡ phạt trên BE -> server trả [] -> reload trang vẫn ẩn hoàn toàn dù notification cũ vẫn tồn tại
+    serverRestrictions = [];
+    const callsBeforeReload = restrictionCalls;
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: /Lịch sử sự kiện & Điểm rèn luyện/i })
+    ).toBeVisible();
+    await expect.poll(() => restrictionCalls).toBeGreaterThan(callsBeforeReload);
+    await expect(page.getByTestId('student-restriction-banner')).toHaveCount(0);
+    await expect(page.getByTestId('student-restriction-paused-banner')).toHaveCount(0);
+  });
+
+  test('STUDENT with PAUSED restriction keeps PAUSED banner after registering successfully (201 Created) [R9 Blocker #3]', async ({
+    page,
+  }) => {
+    await seedSession(page, STUDENT);
+    let registered = false;
+    let restrictionsCalls = 0;
+
+    await page.route('**/api/v1/me/restrictions', (route) => {
+      restrictionsCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([makeRestrictionDto('PAUSED', 'appeal-1')]),
+      });
+    });
+
+    await page.route('**/api/v1/me/notifications*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          content: [],
+          totalElements: 0,
+          totalPages: 0,
+          size: 10,
+          number: 0,
+          unreadCount: 0,
+        }),
+      })
+    );
+
+    await page.route(`**/api/v1/events/${TARGET_EVENT_ID}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildEventDetail(TARGET_EVENT_ID, 'Sự kiện Đăng Ký Khi Tạm Dừng')),
+      })
+    );
+
+    await page.route(`**/api/v1/events/${TARGET_EVENT_ID}/registrations/me`, (route) => {
+      if (!registered) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'NOT_FOUND', message: 'Chưa đăng ký.' }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'reg-1',
+          status: 'REGISTERED',
+          registeredAt: new Date().toISOString(),
+        }),
+      });
+    });
+
+    await page.route(`**/api/v1/events/${TARGET_EVENT_ID}/attendance/me`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: 'NOT_CHECKED_IN',
+          acceptedAt: null,
+          attemptCount: 0,
+          maxAttempts: 3,
+          remainingAttempts: 3,
+          canRetry: true,
+        }),
+      })
+    );
+
+    await page.route(`**/api/v1/events/${TARGET_EVENT_ID}/registrations`, (route) => {
+      registered = true;
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'reg-1',
+          status: 'REGISTERED',
+          alreadyRegistered: false,
+        }),
+      });
+    });
+
+    await page.goto(`/events/${TARGET_EVENT_ID}`);
+    const pausedBanner = page.getByTestId('student-restriction-paused-banner');
+    await expect(pausedBanner).toBeVisible();
+    await expect(pausedBanner).toContainText('Hội thảo Bỏ Lỡ');
+    const callsBeforeRegister = restrictionsCalls;
+
+    await page.getByRole('button', { name: /Đăng ký giữ chỗ/i }).click();
+    await expect(page.getByText(/Bạn đã đăng ký giữ chỗ thành công!/i)).toBeVisible();
+    await expect.poll(() => restrictionsCalls).toBeGreaterThan(callsBeforeRegister);
+    await expect(pausedBanner).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText(/Bạn đã giữ chỗ thành công!/i)).toBeVisible();
+    await expect(pausedBanner).toBeVisible();
   });
 
   test('EVENT_OWNER navigates to /owner/restrictions and lifts a restriction after confirming', async ({
@@ -250,7 +382,7 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
           liftedBy: OWNER.id,
           liftedReason: 'Sinh viên đã bổ sung minh chứng hợp lệ.',
           liftedAt: new Date().toISOString(),
-          createdAt: NOTIF_CREATED_AT,
+          createdAt: CREATED_AT,
         }),
       });
     });
@@ -287,6 +419,14 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
       liftCalls += 1;
       return route.abort();
     });
+
+    await page.route('**/api/v1/me/restrictions', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      })
+    );
 
     await page.route('**/api/v1/me/notifications*', (route) =>
       route.fulfill({
