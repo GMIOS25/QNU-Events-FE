@@ -203,6 +203,47 @@ export interface Page<T> {
   number: number;
 }
 
+// Danh sách người tham gia cho chủ sự kiện (QE-75); trạng thái và cách điểm danh dùng chung bộ giá trị với lịch sử điểm danh.
+export type ParticipantAttendanceStatus = HistoryAttendanceStatus;
+export type ParticipantAttendanceMethod = HistoryItem['method'];
+
+export interface EventParticipantItem {
+  readonly studentId: string;
+  readonly studentCode: string | null;
+  readonly fullName: string;
+  readonly className: string | null;
+  readonly status: RegistrationStatus;
+  // Chỉ có khi lần đăng ký được xếp vào pool.
+  readonly poolId?: string;
+  // Chỉ có khi status === 'WAITING_LIST'.
+  readonly waitOrder?: number;
+  readonly attendanceStatus: ParticipantAttendanceStatus;
+  // Hai trường dưới vắng mặt khi sinh viên chưa điểm danh.
+  readonly attendanceMethod?: ParticipantAttendanceMethod;
+  readonly attendanceAt?: string;
+  readonly registeredAt: string;
+}
+
+export interface ParticipantCounters {
+  // Bộ đếm của cả sự kiện, không phụ thuộc bộ lọc của danh sách.
+  readonly registered: number;
+  readonly waitingList: number;
+  readonly checkedIn: number;
+  readonly pendingEvidence: number;
+}
+
+export interface EventParticipantsPage extends Page<EventParticipantItem> {
+  readonly counters: ParticipantCounters;
+}
+
+export interface EventParticipantsQuery {
+  readonly page: number;
+  readonly size: number;
+  readonly status?: RegistrationStatus;
+  readonly attendance?: ParticipantAttendanceStatus;
+  readonly q?: string;
+}
+
 export interface RegistrationResponse {
   id: string;
   status: RegistrationStatus | string;

@@ -6,6 +6,7 @@ import { ApiErrorException } from '../../api/client';
 import { QRCodeSVG } from 'qrcode.react';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { EventParticipantsMonitor } from './EventParticipantsMonitor';
 import { ArrowLeft, RefreshCw, Copy, Check, Clock, AlertTriangle } from 'lucide-react';
 import { formatDateTime } from '../../lib/time';
 
@@ -134,7 +135,7 @@ export const EventQrPage: React.FC = () => {
       </div>
 
       {/* Main Presentation Screen */}
-      <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10">
+      <EventParticipantsMonitor eventId={id ?? ''}>
         {!isAttendanceOpen && (
           <div className="max-w-xl w-full mb-6">
             <div className="bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl p-4 flex items-center gap-3 text-sm">
@@ -210,7 +211,7 @@ export const EventQrPage: React.FC = () => {
             </div>
           </div>
         ) : null}
-      </div>
+      </EventParticipantsMonitor>
     </div>
   );
 };
