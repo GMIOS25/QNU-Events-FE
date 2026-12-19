@@ -14,6 +14,7 @@ import { HistoryPage } from '../features/history';
 import { ClassAssignmentsPage } from '../features/admin/ClassAssignmentsPage';
 import { AdminUsersPage } from '../features/admin/AdminUsersPage';
 import { AdminImporterPage } from '../features/importer/AdminImporterPage';
+import { AdminExportPage } from '../features/events/AdminExportPage';
 import { AuditLogPage } from '../features/audit/AuditLogPage';
 import { AppealReviewPage } from '../features/appeal/review/AppealReviewPage';
 import { OwnerRestrictionLiftPage } from '../features/restrictions/OwnerRestrictionLiftPage';
@@ -128,6 +129,15 @@ export const router = createBrowserRouter([
         element: (
           <RequireRole roles={['SYSTEM_ADMIN']}>
             <AdminUsersPage />
+          </RequireRole>
+        ),
+      },
+      {
+        // UC027 / QE-63: SYSTEM_ADMIN chọn sự kiện & xuất báo cáo điểm danh
+        path: 'admin/exports',
+        element: (
+          <RequireRole roles={['SYSTEM_ADMIN']}>
+            <AdminExportPage />
           </RequireRole>
         ),
       },
