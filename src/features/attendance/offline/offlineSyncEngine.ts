@@ -71,10 +71,20 @@ export function buildOfflineSyncChunks(items: OfflineQueueItem[]): OfflineQueueI
 
 export function mapOfflineReasonCodeToMessage(
   reasonCode?: string | null,
-  fallbackMessage?: string | null
+  fallbackMessage?: string | null,
+  detailReason?: string | null
 ): string {
   if (fallbackMessage && fallbackMessage.trim()) {
     return fallbackMessage;
+  }
+  if (detailReason === 'PAYLOAD_INTEGRITY_MISMATCH') {
+    return 'Dữ liệu điểm danh ngoại tuyến không khớp mã kiểm tra toàn vẹn (payloadSha256).';
+  }
+  if (detailReason === 'OFFLINE_SYNC_DISABLED') {
+    return 'Sự kiện không cho phép đồng bộ điểm danh ngoại tuyến.';
+  }
+  if (detailReason === 'IDEMPOTENCY_PAYLOAD_MISMATCH') {
+    return 'Mã định danh lượt thử đã được dùng cho dữ liệu điểm danh khác.';
   }
   switch (reasonCode) {
     case 'OFFLINE_SYNC_WINDOW_EXPIRED':
@@ -283,15 +293,23 @@ async function applyServerItemResult(
     return 'synced';
   }
 
-  const friendlyMessage = mapOfflineReasonCodeToMessage(result.reasonCode, result.message);
+  const friendlyMessage = mapOfflineReasonCodeToMessage(
+    result.reasonCode,
+    result.message,
+    result.detailReason
+  );
   await updateOfflineQueueItemForUser(userId, result.clientAttemptId, (current) => ({
     ...current,
     state: 'REJECTED',
     serverOutcome: 'REJECTED',
     attendanceStatus: result.attendanceStatus,
     reasonCode: result.reasonCode ?? 'REJECTED',
+    detailReason: result.detailReason ?? null,
     errorMessage: friendlyMessage,
     isOfflineLateSync: result.isOfflineLateSync,
+    syncDeadlineAt: result.syncDeadlineAt ?? null,
+    remainingAttempts: result.remainingAttempts ?? null,
+    canRetry: result.canRetry ?? null,
     lastAttemptAt: nowIso,
     retryCount: current.retryCount + 1,
     // Giải phóng Blob ảnh khi đã kết thúc REJECTED để tiết kiệm dung lượng IndexedDB
