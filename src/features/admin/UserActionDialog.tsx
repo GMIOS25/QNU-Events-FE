@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { AdminUnitsUnavailableError, fetchAdminUnits } from '../../api/admin';
+import { fetchAdminUnits } from '../../api/admin';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { useDialogFocus } from './useDialogFocus';
 import { ADMIN_ROLES, ADMIN_ROLE_LABELS, adminRoleOf } from './userUtils';
 import type { UserActionInput, UserActionKind, UserActionRequest } from './userUtils';
 import type { AdminRole, AdminUnit } from './types';
@@ -11,8 +12,6 @@ import type { AdminRole, AdminUnit } from './types';
 const REASON_MAX_LENGTH = 500;
 const NO_SELECTION = '';
 const NO_NOTE = '';
-const UNITS_UNAVAILABLE_MESSAGE =
-  'Chưa thể chọn đơn vị: danh sách khoa/đơn vị chưa được cung cấp. Vui lòng quay lại sau.';
 const UNITS_LOAD_ERROR_MESSAGE = 'Không tải được danh sách đơn vị.';
 const UNITS_EMPTY_MESSAGE =
   'Chưa có khoa/đơn vị nào. Hãy nhập dữ liệu khoa/đơn vị ở màn Nhập dữ liệu trước.';
@@ -22,8 +21,6 @@ const SESSION_WARNING =
 const OWN_ACCOUNT_WARNING =
   'Bạn đang đổi vai trò của chính mình: mọi phiên đăng nhập của bạn bị thu hồi và bạn phải đăng nhập lại.';
 const UNLOCK_NOTE = 'Các phiên đăng nhập đã thu hồi trước đó không được khôi phục.';
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const FIRST_FIELD_SELECTOR = 'select:not([disabled]), textarea:not([disabled])';
 const FIELD_CLASS =
   'w-full px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:border-blue-500 focus:ring-blue-200';
@@ -111,7 +108,6 @@ export const UserActionDialog: React.FC<UserActionDialogProps> = ({
   const reasonId = useId();
   const reasonCountId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [role, setRole] = useState<AdminRole | typeof NO_SELECTION>(NO_SELECTION);
   const [unitId, setUnitId] = useState(NO_SELECTION);
   const [reason, setReason] = useState(NO_NOTE);
@@ -126,44 +122,7 @@ export const UserActionDialog: React.FC<UserActionDialogProps> = ({
     staleTime: Infinity,
   });
 
-  useEffect(() => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    panelRef.current?.querySelector<HTMLElement>(FIRST_FIELD_SELECTOR)?.focus();
-    return () => {
-      // Nút vừa mở hộp thoại có thể đã bị thay đổi sau khi tải lại danh sách, nên chỉ trả focus khi nó còn nối vào trang.
-      const previous = previousFocusRef.current;
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !pending) {
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab' || !panelRef.current) return;
-      const focusables = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-      if (focusables.length === 0) {
-        event.preventDefault();
-        panelRef.current.focus();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || active === panelRef.current)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pending, onClose]);
+  useDialogFocus(panelRef, { firstFieldSelector: FIRST_FIELD_SELECTOR, locked: pending, onClose });
 
   const roleOptions = kind === 'grant'
     ? ADMIN_ROLES.filter((candidate) => !user.roles.includes(candidate))
@@ -183,13 +142,6 @@ export const UserActionDialog: React.FC<UserActionDialogProps> = ({
   const renderUnitField = (): React.ReactNode => {
     if (unitsQuery.isPending) {
       return <p className="mb-4 text-xs text-slate-500">{UNITS_LOADING_TEXT}</p>;
-    }
-    if (unitsQuery.error instanceof AdminUnitsUnavailableError) {
-      return (
-        <p role="alert" className="mb-4 text-xs text-amber-700">
-          {UNITS_UNAVAILABLE_MESSAGE}
-        </p>
-      );
     }
     if (unitsQuery.error) {
       return (
@@ -224,6 +176,8 @@ export const UserActionDialog: React.FC<UserActionDialogProps> = ({
           <option value={NO_SELECTION}>Chọn đơn vị…</option>
           {units.map((unit) => (
             <option key={unit.id} value={unit.id}>
+              {unit.code}
+              {' — '}
               {unit.name}
             </option>
           ))}

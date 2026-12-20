@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
+  KeyRound,
   Lock,
   LockOpen,
   RotateCcw,
@@ -32,6 +33,7 @@ import {
   adminStatusOf,
   describeUserChange,
 } from './userUtils';
+import { CredentialLinkDialog } from './CredentialLinkDialog';
 import { UserActionDialog } from './UserActionDialog';
 import type { UserActionInput, UserActionKind, UserActionRequest } from './userUtils';
 import type {
@@ -178,11 +180,21 @@ function lockControlFor(
   );
 }
 
+// Firefox và Safari không tự đặt focus vào nút được bấm bằng chuột; hộp thoại trả focus về nút đã mở nó
+// nên nút phải tự giữ focus trước khi mở.
+const focusThen =
+  (open: () => void) =>
+  (event: React.MouseEvent<HTMLButtonElement>): void => {
+    event.currentTarget.focus();
+    open();
+  };
+
 const AccountActions: React.FC<{
   readonly user: AdminUser;
   readonly isSignedInUser: boolean;
   readonly onAction: (kind: UserActionKind) => void;
-}> = ({ user, isSignedInUser, onAction }) => {
+  readonly onIssueLink: () => void;
+}> = ({ user, isSignedInUser, onAction, onIssueLink }) => {
   const hasEveryRole = ADMIN_ROLES.every((role) => user.roles.includes(role));
   const keepsOnlyRole = user.roles.length === MINIMUM_ROLES;
   return (
@@ -208,6 +220,17 @@ const AccountActions: React.FC<{
         Gỡ vai trò
       </ExplainedButton>
       {lockControlFor(user, isSignedInUser, onAction)}
+      {user.status !== 'LOCKED' && (
+        <Button
+          variant="outline"
+          size="sm"
+          className={NO_WRAP_CLASS}
+          onClick={focusThen(onIssueLink)}
+          icon={<KeyRound className="w-3.5 h-3.5" aria-hidden="true" />}
+        >
+          Phát liên kết
+        </Button>
+      )}
       <Link
         to={`${AUDIT_LOG_PATH}?targetType=${AUDIT_USER_TARGET}&targetId=${user.id}`}
         className={`text-xs text-blue-600 hover:underline ${NO_WRAP_CLASS}`}
@@ -222,7 +245,8 @@ const AccountRow: React.FC<{
   readonly user: AdminUser;
   readonly isSignedInUser: boolean;
   readonly onAction: (kind: UserActionKind, user: AdminUser) => void;
-}> = ({ user, isSignedInUser, onAction }) => (
+  readonly onIssueLink: (user: AdminUser) => void;
+}> = ({ user, isSignedInUser, onAction, onIssueLink }) => (
   <tr className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/60">
     <td className={CELL_CLASS}>
       <span className="block font-medium text-slate-900">
@@ -250,6 +274,7 @@ const AccountRow: React.FC<{
         user={user}
         isSignedInUser={isSignedInUser}
         onAction={(kind) => onAction(kind, user)}
+        onIssueLink={() => onIssueLink(user)}
       />
     </td>
   </tr>
@@ -266,6 +291,7 @@ interface UsersBoardProps {
   readonly loadingAnotherPage: boolean;
   readonly onPageStep: (direction: number) => void;
   readonly onAction: (kind: UserActionKind, user: AdminUser) => void;
+  readonly onIssueLink: (user: AdminUser) => void;
 }
 
 // Vùng cuộn này là ngữ cảnh định vị để chú thích `sr-only` (định vị tuyệt đối) không thoát ra ngoài và kéo giãn trang.
@@ -278,6 +304,7 @@ const UsersBoard: React.FC<UsersBoardProps> = ({
   loadingAnotherPage,
   onPageStep,
   onAction,
+  onIssueLink,
 }) => (
   <>
     <div className="relative bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
@@ -315,6 +342,7 @@ const UsersBoard: React.FC<UsersBoardProps> = ({
               user={user}
               isSignedInUser={user.id === signedInUserId}
               onAction={onAction}
+              onIssueLink={onIssueLink}
             />
           ))}
         </tbody>
@@ -365,7 +393,7 @@ interface UsersQueryState {
 
 function viewOf(
   query: UsersQueryState,
-  board: Pick<UsersBoardProps, 'onPageStep' | 'onAction' | 'signedInUserId'>
+  board: Pick<UsersBoardProps, 'onPageStep' | 'onAction' | 'onIssueLink' | 'signedInUserId'>
 ): UsersView {
   if (query.isError) return { state: 'error' };
   if (query.isLoading || !query.data) return { state: 'loading' };
@@ -426,11 +454,12 @@ function usersResult(view: UsersView, onRetry: () => void): React.ReactNode {
       loadingAnotherPage={view.loadingAnotherPage}
       onPageStep={view.onPageStep}
       onAction={view.onAction}
+      onIssueLink={view.onIssueLink}
     />
   );
 }
 
-/** QE-35 (UC002): SYSTEM_ADMIN tra cứu, cấp/gỡ vai trò, khóa/mở khóa tài khoản. */
+/** QE-35 (UC002): SYSTEM_ADMIN tra cứu, cấp/gỡ vai trò, khóa/mở khóa tài khoản; QE-73: phát liên kết kích hoạt, đặt lại mật khẩu. */
 export const AdminUsersPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { success, info } = useToast();
@@ -439,6 +468,7 @@ export const AdminUsersPage: React.FC = () => {
   const [applied, setApplied] = useState<AdminUserFilters>({});
   const [requestedPage, setRequestedPage] = useState(FIRST_PAGE);
   const [request, setRequest] = useState<UserActionRequest | null>(null);
+  const [linkUser, setLinkUser] = useState<AdminUser | null>(null);
 
   const usersQuery = useQuery({
     queryKey: [USERS_QUERY_KEY, applied, requestedPage],
@@ -494,15 +524,19 @@ export const AdminUsersPage: React.FC = () => {
       setRequestedPage((usersQuery.data?.number ?? requestedPage) + direction),
     signedInUserId: signedInUser?.id,
     onAction: openAction,
+    onIssueLink: setLinkUser,
   });
+
+  const closeLinkDialog = (): void => setLinkUser(null);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-slate-900">Tài khoản &amp; quyền</h1>
         <p className="text-sm text-slate-500 mt-1">
-          Cấp, gỡ vai trò và khóa, mở khóa tài khoản. Mỗi thao tác cần lý do và được ghi vào nhật ký
-          kiểm toán.
+          Cấp, gỡ vai trò, khóa, mở khóa tài khoản và phát liên kết kích hoạt, đặt lại mật khẩu.
+          Cấp, gỡ vai trò và khóa, mở khóa cần lý do; mọi thao tác đều được ghi vào nhật ký kiểm
+          toán.
         </p>
       </div>
 
@@ -600,6 +634,10 @@ export const AdminUsersPage: React.FC = () => {
           onSubmit={(input) => changeMutation.mutate({ ...input, userId: request.user.id })}
           onClose={() => setRequest(null)}
         />
+      )}
+
+      {linkUser && (
+        <CredentialLinkDialog key={linkUser.id} user={linkUser} onClose={closeLinkDialog} />
       )}
     </div>
   );
