@@ -3,6 +3,9 @@ import { Layout } from './Layout';
 import { RequireRole, useAuth } from '../features/auth/AuthContext';
 import { defaultHomeRoute } from '../features/auth/roleHome';
 import { LoginPage } from '../features/auth/LoginPage';
+import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
+import { SetPasswordPage } from '../features/auth/SetPasswordPage';
+import { ChangePasswordPage } from '../features/auth/ChangePasswordPage';
 import { UnauthorizedPage } from '../features/auth/UnauthorizedPage';
 import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
@@ -28,6 +31,24 @@ export const router = createBrowserRouter([
   {
     path: '/login',
     element: <LoginPage />,
+  },
+  {
+    // QE-73: hai trang công khai cho luồng quên mật khẩu và kích hoạt tài khoản qua liên kết.
+    path: '/forgot-password',
+    element: <ForgotPasswordPage />,
+  },
+  {
+    path: '/set-password',
+    element: <SetPasswordPage />,
+  },
+  {
+    // Trang riêng ngoài Layout: khi tài khoản đang bị buộc đổi mật khẩu, RequireRole chặn mọi trang khác.
+    path: '/change-password',
+    element: (
+      <RequireRole>
+        <ChangePasswordPage />
+      </RequireRole>
+    ),
   },
   {
     path: '/',

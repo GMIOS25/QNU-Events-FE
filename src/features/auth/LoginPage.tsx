@@ -1,14 +1,15 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { GoogleLoginButton } from './GoogleLoginButton';
 import { mapGoogleAuthError } from './googleErrorMap';
 import { Field } from '../../components/Field';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { forgetPasswordChangeNotice, passwordChangeNotice } from './passwordForm';
 import { ApiErrorException } from '../../api/client';
 import { CalendarCheck, ShieldCheck, UserCheck } from 'lucide-react';
 
@@ -44,6 +45,13 @@ export const LoginPage: React.FC = () => {
 
   const showDemoAccounts = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
   const activeAlert = serverError ?? sessionNotice;
+  // QE-73: trang đổi mật khẩu để lại thông báo trước khi RequireRole đưa người về đây.
+  // Đọc một lần rồi xóa đi trong effect: StrictMode gọi phần khởi tạo state hai lần.
+  // Thông báo biến đi khi người dùng bắt đầu thử đăng nhập, để nó không đứng cạnh lỗi đăng nhập.
+  const [loginNotice, setLoginNotice] = useState(passwordChangeNotice);
+  useEffect(() => {
+    forgetPasswordChangeNotice();
+  }, []);
 
   const navigateAfterLogin = useCallback(() => {
     const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
@@ -55,6 +63,7 @@ export const LoginPage: React.FC = () => {
 
   const onSubmit = async (data: LoginFormData) => {
     setServerError(null);
+    setLoginNotice(null);
     clearSessionNotice();
     try {
       await login(data.loginId, data.password, Boolean(data.rememberMe));
@@ -76,6 +85,7 @@ export const LoginPage: React.FC = () => {
   const handleGoogleCredential = useCallback(
     async (idToken: string) => {
       setServerError(null);
+      setLoginNotice(null);
       clearSessionNotice();
       setIsGoogleSubmitting(true);
       try {
@@ -146,6 +156,15 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
+          {loginNotice && (
+            <div
+              role="status"
+              className="mb-5 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm"
+            >
+              {loginNotice}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <Field
               label="Tên đăng nhập / Mã sinh viên"
@@ -173,6 +192,13 @@ export const LoginPage: React.FC = () => {
               }
               {...register('password')}
             />
+
+            {/* QE-73: liên kết sang trang quên mật khẩu */}
+            <div className="flex justify-end -mt-1">
+              <Link to="/forgot-password" className="text-sm font-medium text-[#0789B7] hover:underline">
+                Quên mật khẩu?
+              </Link>
+            </div>
 
             <div className="pt-0.5 space-y-1">
               <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
