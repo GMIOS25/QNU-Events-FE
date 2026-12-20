@@ -61,8 +61,8 @@ const OWN_ROW_MARK = '(Bạn)';
 const REASON = 'Điều chỉnh lại phân công';
 const STUDENT_FULL_NAME = 'Nguyễn Thị Thu Hương';
 const GRANTED_TOAST = `Đã cấp vai trò Cố vấn học tập cho ${STUDENT_FULL_NAME}. Đã thu hồi ${REVOKED_SESSIONS} phiên.`;
-const UNITS_UNAVAILABLE_MESSAGE =
-  'Chưa thể chọn đơn vị: danh sách khoa/đơn vị chưa được cung cấp. Vui lòng quay lại sau.';
+const DEPARTMENTS_API_PATH = '/api/v1/admin/departments';
+const UNIT_FIELD_NAME = 'Đơn vị';
 const LOCK_REFUSAL = 'Không thể khóa tài khoản của chính bạn.';
 const AUDIT_TARGET_TYPE = 'USER';
 
@@ -331,11 +331,17 @@ test.describe('Admin user management (QE-35)', () => {
     await expect.poll(() => stub.listCalls.length).toBe(LIST_CALLS_AFTER_SEARCH);
   });
 
-  test('explains why "Ban tổ chức" cannot be granted yet and keeps the confirm button off', async ({
+  test('lets the admin pick a unit when granting "Ban tổ chức" and sends it with the request', async ({
     page,
   }) => {
     await signInAs(page, ['SYSTEM_ADMIN']);
     const stub = await stubUsers(page);
+    await page.route((url) => url.pathname === DEPARTMENTS_API_PATH, (route: Route) =>
+      fulfillJson(route, HTTP_OK, [
+        { id: 'dep-1', code: 'K_CNTT', name: 'Khoa Công nghệ thông tin', parentId: null, isAcademicFaculty: true },
+        { id: 'dep-2', code: 'K_KT', name: 'Khoa Kinh tế', parentId: null, isAcademicFaculty: true },
+      ])
+    );
 
     await page.goto(ADMIN_PAGE_PATH);
     await rowOf(page, STUDENT_LOGIN).getByRole('button', { name: GRANT_BUTTON }).click();
@@ -344,9 +350,25 @@ test.describe('Admin user management (QE-35)', () => {
     await dialog.getByLabel(ROLE_NAME).selectOption('EVENT_OWNER');
     await dialog.getByLabel(REASON_NAME).fill(REASON);
 
-    await expect(dialog.getByRole('alert')).toHaveText(UNITS_UNAVAILABLE_MESSAGE);
+    // Đơn vị hiện dạng "mã — tên" để phân biệt các đơn vị trùng tên; chưa chọn thì chưa được xác nhận.
+    const unit = dialog.getByLabel(UNIT_FIELD_NAME);
+    await expect(unit.locator('option')).toHaveText([
+      'Chọn đơn vị…',
+      'K_CNTT — Khoa Công nghệ thông tin',
+      'K_KT — Khoa Kinh tế',
+    ]);
     await expect(dialog.getByRole('button', { name: GRANT_BUTTON })).toBeDisabled();
-    expect(stub.changes).toHaveLength(NO_CHANGE_SENT);
+
+    await unit.selectOption('dep-2');
+    await dialog.getByRole('button', { name: GRANT_BUTTON }).click();
+
+    await expect(dialog).toHaveCount(0);
+    expect(stub.changes).toEqual([
+      {
+        path: `${USERS_API_PATH}/${STUDENT_ID}/grant-role`,
+        body: JSON.stringify({ role: 'EVENT_OWNER', unitId: 'dep-2', reason: REASON }),
+      },
+    ]);
   });
 
   test('hides lock on the admin\'s own row and keeps revoke off for single-role accounts', async ({
