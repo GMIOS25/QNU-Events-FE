@@ -1,6 +1,8 @@
 import { apiClient } from './client';
 import type { Page } from '../features/events/types';
 import type {
+  AdminCredentialLinkResponse,
+  AdminDepartmentDto,
   AdminRole,
   AdminUnit,
   AdminUserChangeResponse,
@@ -55,16 +57,33 @@ type AdminUserChangeInput =
   | { readonly role: AdminRole; readonly reason: string }
   | { readonly reason: string };
 
-// Backend chưa có endpoint trả danh sách khoa/đơn vị (A-QE35-04 cần `unitId`): khi có hợp đồng thì thay thân hàm này.
-export class AdminUnitsUnavailableError extends Error {
-  constructor() {
-    super('Danh sách khoa/đơn vị chưa có endpoint.');
-    this.name = 'AdminUnitsUnavailableError';
-  }
+const DEPARTMENTS_URL = '/api/v1/admin/departments';
+
+export function fetchAdminDepartments(): Promise<AdminDepartmentDto[]> {
+  return apiClient<AdminDepartmentDto[]>(DEPARTMENTS_URL);
 }
 
-export function fetchAdminUnits(): Promise<AdminUnit[]> {
-  return Promise.reject(new AdminUnitsUnavailableError());
+// Đơn vị để chọn khi cấp "Ban tổ chức" (A-QE35-04); server đã sắp sẵn theo `code`.
+export async function fetchAdminUnits(): Promise<AdminUnit[]> {
+  const departments = await fetchAdminDepartments();
+  return departments.map((department) => ({
+    id: department.id,
+    code: department.code,
+    name: department.name,
+  }));
+}
+
+// Hai thao tác này không cần `reason`; liên kết chỉ trả một lần ở phản hồi.
+export function issueActivationLink(userId: string): Promise<AdminCredentialLinkResponse> {
+  return apiClient<AdminCredentialLinkResponse>(`${USERS_URL}/${userId}/activation-link`, {
+    method: 'POST',
+  });
+}
+
+export function issueResetLink(userId: string): Promise<AdminCredentialLinkResponse> {
+  return apiClient<AdminCredentialLinkResponse>(`${USERS_URL}/${userId}/reset-link`, {
+    method: 'POST',
+  });
 }
 
 export async function fetchAdminUsers(params: AdminUserQuery): Promise<AdminUserPage> {

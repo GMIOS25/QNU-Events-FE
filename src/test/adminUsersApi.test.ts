@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
-  AdminUnitsUnavailableError,
-  fetchAdminUnits,
   fetchAdminUsers,
   grantUserRole,
   lockUser,
@@ -193,12 +191,5 @@ describe('admin users API [QE-35]', () => {
 
     await expect(attempt).rejects.toMatchObject({ status: HTTP_FORBIDDEN, apiError: error });
     await expect(attempt).rejects.toBeInstanceOf(ApiErrorException);
-  });
-
-  it('reports that the unit list is not available yet, without calling the server', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-
-    await expect(fetchAdminUnits()).rejects.toBeInstanceOf(AdminUnitsUnavailableError);
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

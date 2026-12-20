@@ -12,6 +12,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   History,
+  KeyRound,
   PlusCircle,
   LogOut,
   User,
@@ -253,7 +254,16 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         )}
       </nav>
 
-      <div className="pt-3 border-t border-[#DCE5EE]">
+      <div className="pt-3 border-t border-[#DCE5EE] space-y-1">
+        {/* QE-73: đổi mật khẩu */}
+        <Link
+          to="/change-password"
+          onClick={onNavigate}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#73899B] hover:bg-[#E5F4FC] hover:text-[#0789B7] transition-colors"
+        >
+          <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Đổi mật khẩu</span>
+        </Link>
         <button
           type="button"
           onClick={() => {

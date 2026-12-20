@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, type Location } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { UserInfo, UserRole, LoginResponse } from './types';
 import {
@@ -74,6 +74,7 @@ interface AuthContextType {
   isLoading: boolean;
   sessionNotice: SessionNotice | null;
   clearSessionNotice: () => void;
+  clearSession: () => void;
   login: (loginId: string, password: string, remember?: boolean) => Promise<void>;
   loginWithGoogle: (idToken: string, remember?: boolean) => Promise<void>;
   logout: () => Promise<void>;
@@ -271,6 +272,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         sessionNotice,
         clearSessionNotice,
+        clearSession,
         login,
         loginWithGoogle,
         logout,
@@ -301,20 +303,32 @@ export interface RequireRoleProps {
   children: React.ReactNode;
 }
 
+// QE-73: tài khoản đang bị buộc đổi mật khẩu chỉ được ở lại trang này cho tới khi đổi xong.
+const PASSWORD_CHANGE_PATH = '/change-password';
+
+// Địa chỉ của trang để quay lại sau khi đăng nhập; trang đổi mật khẩu không phải trang để quay lại.
+function returnStateOf(location: Location): { from: Location } | null {
+  if (location.pathname === PASSWORD_CHANGE_PATH) return null;
+  return { from: location };
+}
+
 export const RequireRole: React.FC<RequireRoleProps> = ({ roles, children }) => {
   const { user, isLoading, hasAnyRole } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const blockedForPasswordChange = Boolean(user?.mustChangePassword) && location.pathname !== PASSWORD_CHANGE_PATH;
 
   useEffect(() => {
     if (!isLoading) {
       if (!user) {
-        navigate('/login', { replace: true, state: { from: location } });
+        navigate('/login', { replace: true, state: returnStateOf(location) });
+      } else if (blockedForPasswordChange) {
+        navigate(PASSWORD_CHANGE_PATH, { replace: true });
       } else if (roles && roles.length > 0 && !hasAnyRole(roles)) {
         navigate('/unauthorized', { replace: true });
       }
     }
-  }, [user, isLoading, roles, hasAnyRole, navigate, location]);
+  }, [user, isLoading, roles, hasAnyRole, navigate, location, blockedForPasswordChange]);
 
   if (isLoading) {
     return (
@@ -324,7 +338,7 @@ export const RequireRole: React.FC<RequireRoleProps> = ({ roles, children }) => 
     );
   }
 
-  if (!user || (roles && roles.length > 0 && !hasAnyRole(roles))) {
+  if (!user || blockedForPasswordChange || (roles && roles.length > 0 && !hasAnyRole(roles))) {
     return null;
   }
 

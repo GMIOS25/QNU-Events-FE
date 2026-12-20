@@ -68,5 +68,27 @@ export interface AdminUserQuery {
 
 export interface AdminUnit {
   readonly id: string;
+  // Mã đơn vị giúp phân biệt các đơn vị trùng tên.
+  readonly code: string;
   readonly name: string;
+}
+
+export interface AdminDepartmentDto {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly parentId: string | null;
+  readonly isAcademicFaculty: boolean;
+}
+
+export type AdminCredentialPurpose = 'ACTIVATION' | 'PASSWORD_RESET';
+
+export interface AdminCredentialLinkResponse {
+  readonly userId: string;
+  readonly purpose: AdminCredentialPurpose;
+  // Liên kết còn hiệu lực là một bí mật: chỉ trả một lần ở phản hồi này.
+  readonly link: string;
+  readonly expiresAt: string;
+  // null khi tài khoản không có email; lúc đó không có thư nào được gửi.
+  readonly email: string | null;
 }

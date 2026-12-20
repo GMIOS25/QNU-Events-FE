@@ -185,8 +185,11 @@ const CALLS_AFTER_ACTION = 2;
 const SECOND_ADMIN_ROW = 3;
 const UNIT_CALLS_AFTER_RETRY = 2;
 const REASON = 'Điều chỉnh lại phân công';
-const UNITS_UNAVAILABLE_MESSAGE =
-  'Chưa thể chọn đơn vị: danh sách khoa/đơn vị chưa được cung cấp. Vui lòng quay lại sau.';
+const UNIT_ONE = { id: 'unit-1', code: 'K_CNTT', name: 'Khoa Công nghệ thông tin' };
+const UNIT_TWO = { id: 'unit-2', code: 'K_KT', name: 'Khoa Kinh tế' };
+const UNITS = [UNIT_ONE, UNIT_TWO];
+const UNIT_OPTION_PREFIX = 'Chọn đơn vị…';
+const UNIT_LABEL_SEPARATOR = ' — ';
 const UNITS_LOAD_ERROR_MESSAGE = 'Không tải được danh sách đơn vị.';
 const UNITS_EMPTY_MESSAGE =
   'Chưa có khoa/đơn vị nào. Hãy nhập dữ liệu khoa/đơn vị ở màn Nhập dữ liệu trước.';
@@ -224,7 +227,7 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(adminApi.fetchAdminUsers).mockResolvedValue(pageOf(accounts));
-    vi.mocked(adminApi.fetchAdminUnits).mockRejectedValue(new adminApi.AdminUnitsUnavailableError());
+    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue(UNITS);
   });
 
   it('offers only the roles the account does not have yet', async () => {
@@ -322,9 +325,7 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
   });
 
   it('marks the role, the unit and the reason as required for assistive technology', async () => {
-    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue([
-      { id: 'unit-1', name: 'Khoa Công nghệ thông tin' },
-    ]);
+    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue([UNIT_ONE]);
     renderPage();
     await screen.findByRole('table', { name: TABLE_NAME });
 
@@ -350,7 +351,7 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
     expect(within(dialog()).getByText('9/500')).toBeInTheDocument();
   });
 
-  it('explains why "Ban tổ chức" cannot be granted yet and keeps the confirm button off', async () => {
+  it('loads the unit list only for "Ban tổ chức" and offers each unit as "code — name"', async () => {
     renderPage();
     await screen.findByRole('table', { name: TABLE_NAME });
 
@@ -359,19 +360,27 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
       target: { value: 'EVENT_OWNER' },
     });
 
-    expect(await within(dialog()).findByRole('alert')).toHaveTextContent(UNITS_UNAVAILABLE_MESSAGE);
+    const unitSelect = await within(dialog()).findByRole('combobox', { name: 'Đơn vị' });
+    expect(within(unitSelect).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      UNIT_OPTION_PREFIX,
+      `${UNIT_ONE.code}${UNIT_LABEL_SEPARATOR}${UNIT_ONE.name}`,
+      `${UNIT_TWO.code}${UNIT_LABEL_SEPARATOR}${UNIT_TWO.name}`,
+    ]);
     expect(adminApi.fetchAdminUnits).toHaveBeenCalledTimes(1);
+    expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.change(within(dialog()).getByRole('textbox', { name: 'Lý do' }), {
       target: { value: REASON },
     });
+    // Đã có danh sách đơn vị nhưng chưa chọn đơn vị nào: vẫn chưa được xác nhận.
     expect(dialogButton('Cấp vai trò')).toBeDisabled();
+
+    fireEvent.change(unitSelect, { target: { value: UNIT_TWO.id } });
+
+    expect(dialogButton('Cấp vai trò')).toBeEnabled();
   });
 
   it('sends the chosen unit once the unit list is available', async () => {
-    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue([
-      { id: 'unit-1', name: 'Khoa Công nghệ thông tin' },
-      { id: 'unit-2', name: 'Khoa Kinh tế' },
-    ]);
+    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue(UNITS);
     vi.mocked(adminApi.grantUserRole).mockResolvedValue({
       user: studentAccount,
       changed: true,
@@ -406,10 +415,7 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
   });
 
   it('drops the chosen unit when the role is switched away from "Ban tổ chức"', async () => {
-    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue([
-      { id: 'unit-1', name: 'Khoa Công nghệ thông tin' },
-      { id: 'unit-2', name: 'Khoa Kinh tế' },
-    ]);
+    vi.mocked(adminApi.fetchAdminUnits).mockResolvedValue(UNITS);
     vi.mocked(adminApi.grantUserRole).mockResolvedValue({
       user: studentAccount,
       changed: true,
@@ -620,7 +626,7 @@ describe('AdminUsersPage: cấp, gỡ vai trò, khóa và mở khóa', () => {
   });
 
   it('offers a retry when the unit list fails to load, then lets the unit be chosen', async () => {
-    const unit = { id: 'unit-1', name: 'Khoa Công nghệ thông tin' };
+    const unit = UNIT_ONE;
     vi.mocked(adminApi.fetchAdminUnits)
       .mockRejectedValueOnce(
         new ApiErrorException(HTTP_SERVER_ERROR, { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ.' })
