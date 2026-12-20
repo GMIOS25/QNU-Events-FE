@@ -119,6 +119,14 @@ export const EventOfflineQueuePanel: React.FC<EventOfflineQueuePanelProps> = ({
                   <>
                     <Hourglass className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
                     <span>{methodLabel(item.method)} · Đã đồng bộ (Chờ Ban cán sự duyệt)</span>
+                    {item.isOfflineLateSync && (
+                      <span
+                        data-testid="offline-late-sync-badge"
+                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+                      >
+                        Đồng bộ muộn
+                      </span>
+                    )}
                   </>
                 )}
                 {item.state === 'SYNCED' && item.serverOutcome !== 'PENDING' && (
@@ -146,6 +154,9 @@ export const EventOfflineQueuePanel: React.FC<EventOfflineQueuePanelProps> = ({
               <p className="text-[11px] opacity-80">
                 Ghi nhận lúc {formatDateTime(item.capturedAt)}
                 {item.fileName ? ` · ${item.fileName}` : ''}
+                {typeof item.fileSizeBytes === 'number' && item.fileSizeBytes > 0
+                  ? ` (${(item.fileSizeBytes / 1024).toFixed(1)} KB)`
+                  : ''}
               </p>
 
               {item.state === 'SYNCED' &&
