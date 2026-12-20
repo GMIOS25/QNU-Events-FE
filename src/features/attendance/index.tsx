@@ -469,6 +469,11 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
 
   const handleGpsCheckIn = async () => {
     if (gpsInFlightRef.current || isActionDisabled || !isGpsConfigured) return;
+    if (!readOnlineStatus() && !isAllowOfflineSync) {
+      setOfflineNotice(null);
+      setCheckInError('Sự kiện này không cho phép điểm danh ngoại tuyến.');
+      return;
+    }
     gpsInFlightRef.current = true;
     setCheckInError(null);
     setOfflineNotice(null);
@@ -791,6 +796,25 @@ export const AttendanceSlot: React.FC<AttendanceSlotProps> = ({ eventId, event, 
             </div>
           ) : isGpsMethod ? (
             <div className="space-y-3" data-testid="gps-attendance-panel">
+              {!offlineQueue.isOnline && !isLimitReached && isAttendanceOpen && isGpsConfigured && (
+                <div
+                  role="status"
+                  data-testid="gps-offline-mode-banner"
+                  className={`rounded-lg border p-3 text-xs flex items-start gap-2.5 ${
+                    isAllowOfflineSync
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  <CloudUpload className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {isAllowOfflineSync
+                      ? 'Đang mất kết nối mạng: tọa độ GPS và thời điểm ghi nhận sẽ được lưu tạm kèm mã kiểm tra toàn vẹn (Chờ đồng bộ) và chỉ xác nhận Đã điểm danh sau khi máy chủ kiểm tra bán kính lúc có mạng trở lại.'
+                      : 'Đang mất kết nối mạng và sự kiện này không cho phép lưu điểm danh GPS ngoại tuyến.'}
+                  </span>
+                </div>
+              )}
+
               {!isLimitReached && isAttendanceOpen && isGpsConfigured && (
                 <GeoPermissionPrompt
                   forcedState={geoPermissionOverride}
