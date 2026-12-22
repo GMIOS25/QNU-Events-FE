@@ -45,13 +45,13 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
+        className="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"
       >
         {toasts.map((t) => (
           <div
             key={t.id}
             role="status"
-            className={`pointer-events-auto flex items-center justify-between gap-3 p-3.5 rounded-xl shadow-lg border text-sm transition-all animate-in slide-in-from-bottom-2 ${
+            className={`pointer-events-none flex items-center justify-between gap-3 p-3.5 rounded-xl shadow-lg border text-sm transition-all animate-in slide-in-from-top-2 ${
               t.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                 : t.type === 'error'
@@ -66,8 +66,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               <span className="font-medium">{t.message}</span>
             </div>
             <button
+              type="button"
               onClick={() => removeToast(t.id)}
-              className="p-1 hover:bg-black/5 rounded-md transition-colors"
+              className="pointer-events-auto p-1 hover:bg-black/5 rounded-md transition-colors cursor-pointer"
               aria-label="Đóng"
             >
               <X className="w-3.5 h-3.5" />
