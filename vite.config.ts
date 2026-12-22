@@ -9,8 +9,15 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
-    host: true,
-    allowedHosts: ['.trycloudflare.com', '.loca.lt'],
+    host: process.env.VITE_DEV_HOST || '127.0.0.1',
+    ...(process.env.VITE_DEV_ALLOWED_HOSTS
+      ? {
+          allowedHosts: process.env.VITE_DEV_ALLOWED_HOSTS
+            .split(',')
+            .map((h) => h.trim())
+            .filter(Boolean),
+        }
+      : {}),
     proxy: {
       '/api': {
         target: 'http://localhost:8080',
