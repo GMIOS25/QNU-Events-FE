@@ -293,8 +293,12 @@ test.describe('Owner Flow', () => {
 
     const panel = page.getByRole('region', { name: 'Bảng điều khiển sự kiện' });
     await expect(panel).toBeVisible();
+    // Cuộn phần tử vào giữa khung nhìn bằng lệnh cuộn tường minh: `scrollIntoViewIfNeeded` chỉ cuộn
+    // tối thiểu và có thể để lại 1px ngoài khung (QE-218: hàng nút ở 320px dài thêm một dòng).
     const fitsScreen = async (control: Locator) => {
-      await control.scrollIntoViewIfNeeded();
+      await control.evaluate((element) =>
+        element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+      );
       await expect(control).toBeInViewport({ ratio: 1 });
     };
     const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);

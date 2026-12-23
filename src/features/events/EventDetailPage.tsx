@@ -283,6 +283,18 @@ export const EventDetailPage: React.FC = () => {
           </Button>
         )}
 
+        {/* QE-218 / BUG-FE-01: server trả danh sách người tham gia cho mọi phương thức điểm danh nên mọi sự kiện đã công bố đều có lối vào. */}
+        {isOwner && isPublished && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(`/events/${event.id}/participants`)}
+            icon={<Users className="w-4 h-4" />}
+          >
+            Theo dõi người tham gia
+          </Button>
+        )}
+
         {canExport && (
           <Button
             type="button"
