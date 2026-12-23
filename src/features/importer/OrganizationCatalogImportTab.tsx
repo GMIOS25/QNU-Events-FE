@@ -34,6 +34,15 @@ interface ApiErrorState {
   code: string | null;
 }
 
+function buildCatalogPreviewSignature(
+  file: File | null,
+  importMode: ImportMode,
+  allowHierarchyChange: boolean
+): string | null {
+  if (!file) return null;
+  return `${file.name}:${file.size}:${file.lastModified}:${importMode}:${allowHierarchyChange ? '1' : '0'}`;
+}
+
 export const OrganizationCatalogImportTab: React.FC = () => {
   const fileInputId = useId();
   const modeSelectId = useId();
@@ -51,12 +60,28 @@ export const OrganizationCatalogImportTab: React.FC = () => {
   const [confirmCommitOpen, setConfirmCommitOpen] = useState(false);
   const [downloadingFormat, setDownloadingFormat] = useState<TemplateFormat | null>(null);
   const [reportsByStep, setReportsByStep] = useState<Partial<Record<CatalogEntityKey, ImportReport>>>({});
+  const [previewSignaturesByStep, setPreviewSignaturesByStep] = useState<
+    Partial<Record<CatalogEntityKey, string>>
+  >({});
   const [completedSteps, setCompletedSteps] = useState<Partial<Record<CatalogEntityKey, boolean>>>({});
   const [reportRenderKey, setReportRenderKey] = useState(0);
 
   const activeStepIndex = CATALOG_STEPS.findIndex((step) => step.key === activeStepKey);
   const activeStep = CATALOG_STEPS[activeStepIndex] ?? CATALOG_STEPS[0];
   const currentReport = reportsByStep[activeStep.key] ?? null;
+  const effectiveAllowHierarchyChange = activeStep.supportsHierarchyChange && allowHierarchyChange;
+  const currentPreviewSignature = buildCatalogPreviewSignature(
+    selectedFile,
+    importMode,
+    effectiveAllowHierarchyChange
+  );
+  const savedPreviewSignature = previewSignaturesByStep[activeStep.key] ?? null;
+  const isPreviewStale = Boolean(
+    selectedFile &&
+      currentReport &&
+      currentReport.dryRun &&
+      currentPreviewSignature !== savedPreviewSignature
+  );
   const previousStep = activeStepIndex > 0 ? CATALOG_STEPS[activeStepIndex - 1] : null;
   const isPreviousStepPending = previousStep ? !completedSteps[previousStep.key] : false;
 
@@ -82,6 +107,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
     setApiError(null);
     setConfirmCommitOpen(false);
     setReportsByStep((prev) => ({ ...prev, [activeStep.key]: undefined }));
+    setPreviewSignaturesByStep((prev) => ({ ...prev, [activeStep.key]: undefined }));
 
     if (!file) {
       setSelectedFile(null);
@@ -129,11 +155,22 @@ export const OrganizationCatalogImportTab: React.FC = () => {
       setReportRenderKey((prev) => prev + 1);
 
       if (variables.dryRun) {
+        const signature = buildCatalogPreviewSignature(
+          variables.file,
+          variables.mode,
+          variables.hierarchyChange
+        );
+        setPreviewSignaturesByStep((prev) => ({
+          ...prev,
+          [variables.entity]: signature ?? undefined,
+        }));
         info(
           `Xem trước hoàn tất: ${report.summary.validRows}/${report.summary.totalRows} dòng hợp lệ, ${report.summary.errorCount} lỗi.`
         );
         return;
       }
+
+      setPreviewSignaturesByStep((prev) => ({ ...prev, [variables.entity]: undefined }));
 
       if (report.summary.validRows > 0 || report.summary.errorCount === 0) {
         setCompletedSteps((prev) => ({ ...prev, [variables.entity]: true }));
@@ -201,6 +238,7 @@ export const OrganizationCatalogImportTab: React.FC = () => {
     selectedFile &&
       currentReport &&
       currentReport.dryRun &&
+      !isPreviewStale &&
       (currentReport.summary.validRows > 0 || currentReport.summary.errorCount === 0)
   );
 
@@ -382,7 +420,9 @@ export const OrganizationCatalogImportTab: React.FC = () => {
                   disabled={importMutation.isPending}
                   onClick={() => {
                     resetFileSelection();
+                    setConfirmCommitOpen(false);
                     setReportsByStep((prev) => ({ ...prev, [activeStep.key]: undefined }));
+                    setPreviewSignaturesByStep((prev) => ({ ...prev, [activeStep.key]: undefined }));
                   }}
                   aria-label="Xóa tệp đã chọn"
                   icon={<X className="w-3.5 h-3.5" />}
@@ -403,7 +443,10 @@ export const OrganizationCatalogImportTab: React.FC = () => {
                 id={modeSelectId}
                 value={importMode}
                 disabled={importMutation.isPending}
-                onChange={(e) => setImportMode(e.target.value as ImportMode)}
+                onChange={(e) => {
+                  setImportMode(e.target.value as ImportMode);
+                  setConfirmCommitOpen(false);
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0789B7] focus:border-[#0789B7] cursor-pointer"
               >
                 {IMPORT_MODE_OPTIONS.map((option) => (
@@ -431,7 +474,10 @@ export const OrganizationCatalogImportTab: React.FC = () => {
                     type="checkbox"
                     checked={allowHierarchyChange}
                     disabled={importMutation.isPending}
-                    onChange={(e) => setAllowHierarchyChange(e.target.checked)}
+                    onChange={(e) => {
+                      setAllowHierarchyChange(e.target.checked);
+                      setConfirmCommitOpen(false);
+                    }}
                     className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0789B7] focus:ring-[#0789B7] shrink-0"
                   />
                   <span className="min-w-0 flex-1 break-words">{activeStep.hierarchyChangeLabel}</span>
@@ -485,6 +531,20 @@ export const OrganizationCatalogImportTab: React.FC = () => {
             </Button>
           )}
         </div>
+
+        {isPreviewStale && (
+          <div
+            role="status"
+            data-testid="catalog-stale-preview-notice"
+            className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              Tùy chọn nhập dữ liệu đã thay đổi sau lần xem trước gần nhất. Vui lòng chạy lại
+              &quot;Kiểm tra &amp; Xem trước&quot; trước khi xác nhận ghi dữ liệu.
+            </span>
+          </div>
+        )}
 
         {currentReport?.dryRun && currentReport.summary.validRows === 0 && currentReport.summary.errorCount > 0 && (
           <p role="note" className="text-xs font-medium text-red-600">
