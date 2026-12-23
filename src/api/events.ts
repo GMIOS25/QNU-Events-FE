@@ -19,11 +19,17 @@ import type {
   GpsCheckInResponse,
   EvidenceCheckInResponse,
   ProxyEvidenceCheckInResponse,
+  OfflineSyncBatchRequest,
+  OfflineSyncBatchResponse,
   MyAttendanceResponse,
   HistoryItem,
   HistoryFilterParams,
   EventStateAction,
   EventPerspective,
+  CalendarQuery,
+  CalendarEventItem,
+  EventParticipantsQuery,
+  EventParticipantsPage,
 } from '../features/events/types';
 
 export async function fetchEvents(params?: EventQueryParams): Promise<Page<EventSummary>> {
@@ -44,6 +50,31 @@ export async function fetchEvent(id: string, as?: EventPerspective): Promise<Eve
 
 export async function deleteEvent(id: string): Promise<void> {
   await apiClient<void>(`/api/v1/events/${id}`, { method: 'DELETE' });
+}
+
+export async function fetchCalendar(params: CalendarQuery): Promise<CalendarEventItem[]> {
+  const query = new URLSearchParams();
+  query.set('view', params.view);
+  query.set('from', params.from);
+  query.set('to', params.to);
+  if (params.as) query.set('as', params.as);
+
+  return apiClient<CalendarEventItem[]>(`/api/v1/events/calendar?${query.toString()}`);
+}
+
+export async function fetchEventParticipants(
+  eventId: string,
+  params: EventParticipantsQuery
+): Promise<EventParticipantsPage> {
+  const query = new URLSearchParams();
+  query.set('page', String(params.page));
+  query.set('size', String(params.size));
+  if (params.status) query.set('status', params.status);
+  if (params.attendance) query.set('attendance', params.attendance);
+  const keyword = params.q?.trim();
+  if (keyword) query.set('q', keyword);
+
+  return apiClient<EventParticipantsPage>(`/api/v1/events/${eventId}/participants?${query.toString()}`);
 }
 
 export async function createEvent(data: EventUpsert): Promise<EventDetail> {
@@ -168,6 +199,35 @@ export async function submitProxyEvidence(
     method: 'POST',
     idempotencyKey,
     body: formData,
+  });
+}
+
+export async function syncOfflineAttendance(
+  eventId: string,
+  payload: OfflineSyncBatchRequest,
+  filesByPartName?: Record<string, Blob>,
+  key?: string
+): Promise<OfflineSyncBatchResponse> {
+  const idempotencyKey = key || createIdempotencyKey();
+  const fileEntries = filesByPartName ? Object.entries(filesByPartName) : [];
+  if (fileEntries.length > 0) {
+    const formData = new FormData();
+    formData.append('payload', JSON.stringify(payload));
+    for (const [partName, blob] of fileEntries) {
+      const fileName = blob instanceof File && blob.name ? blob.name : `${partName}.jpg`;
+      formData.append(partName, blob, fileName);
+    }
+    return apiClient<OfflineSyncBatchResponse>(`/api/v1/events/${eventId}/attendance/offline-sync`, {
+      method: 'POST',
+      idempotencyKey,
+      body: formData,
+    });
+  }
+
+  return apiClient<OfflineSyncBatchResponse>(`/api/v1/events/${eventId}/attendance/offline-sync`, {
+    method: 'POST',
+    idempotencyKey,
+    body: JSON.stringify(payload),
   });
 }
 

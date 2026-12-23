@@ -2,13 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../features/auth/AuthContext';
 import { defaultHomeRoute } from '../features/auth/roleHome';
+import { NotificationBell } from '../features/notifications/NotificationBell';
+import { OfflineQueueBar } from '../features/attendance/offline/OfflineQueueBar';
 import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
   CalendarCheck,
   Calendar,
+  CalendarDays,
   ClipboardCheck,
   History,
+  KeyRound,
   PlusCircle,
   LogOut,
   User,
@@ -19,7 +23,11 @@ import {
   GraduationCap,
   ClipboardList,
   MessageSquareWarning,
+  ShieldOff,
   Upload,
+  ScrollText,
+  Users,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type { UserInfo } from '../features/auth/types';
 
@@ -59,12 +67,17 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
     pathname === '/events' ||
     (pathname.startsWith('/events/') && pathname !== '/events/new');
   const isCreateEventActive = pathname === '/events/new';
+  const isCalendarActive = pathname === '/calendar';
   const isHistoryActive = pathname === '/history';
   const isReviewActive = pathname === '/review' || pathname.startsWith('/review/');
   const isAssignmentsActive = pathname === '/admin/assignments';
   const isImportsActive = pathname === '/admin/imports' || pathname.startsWith('/admin/imports/');
+  const isExportsActive = pathname === '/admin/exports' || pathname.startsWith('/admin/exports/');
+  const isAuditLogsActive = pathname === '/admin/audit-logs';
+  const isUsersActive = pathname === '/admin/users';
   const isAdvisorAppealsActive = pathname === '/advisor/appeals';
   const isOwnerAppealsActive = pathname === '/owner/appeals';
+  const isOwnerRestrictionsActive = pathname === '/owner/restrictions';
 
   const navLinkClass = (active: boolean) =>
     `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
@@ -106,21 +119,30 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
       {/* Grouped Navigation Sections */}
       <nav aria-label="Điều hướng chính" className="flex-1 flex flex-col gap-5">
-        {(isOwner || isStudent || isBcs || isCvht) && (
+        {(isOwner || isStudent || isCvht) && (
           <div>
             <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
               SỰ KIỆN
             </p>
             <div className="space-y-1">
-              <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
-                <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
-              </Link>
+              {(isOwner || isStudent) && (
+                <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
+                  <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
+                </Link>
+              )}
 
               {isOwner && (
                 <Link to="/events/new" onClick={onNavigate} className={navLinkClass(isCreateEventActive)}>
                   <PlusCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                   <span>Tạo sự kiện mới</span>
+                </Link>
+              )}
+
+              {(isOwner || isStudent || isCvht) && (
+                <Link to="/calendar" onClick={onNavigate} className={navLinkClass(isCalendarActive)}>
+                  <CalendarDays className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Lịch sự kiện</span>
                 </Link>
               )}
             </div>
@@ -140,10 +162,20 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 </Link>
               )}
               {isOwner && (
-                <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
-                  <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Phúc khảo & miễn no-show</span>
-                </Link>
+                <>
+                  <Link to="/owner/appeals" onClick={onNavigate} className={navLinkClass(isOwnerAppealsActive)}>
+                    <MessageSquareWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Phúc khảo & miễn no-show</span>
+                  </Link>
+                  <Link
+                    to="/owner/restrictions"
+                    onClick={onNavigate}
+                    className={navLinkClass(isOwnerRestrictionsActive)}
+                  >
+                    <ShieldOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Gỡ chế tài no-show</span>
+                  </Link>
+                </>
               )}
             </div>
           </div>
@@ -183,6 +215,10 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
               QUẢN TRỊ
             </p>
             <div className="space-y-1">
+              <Link to="/admin/users" onClick={onNavigate} className={navLinkClass(isUsersActive)}>
+                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Tài khoản & quyền</span>
+              </Link>
               <Link
                 to="/admin/assignments"
                 onClick={onNavigate}
@@ -199,12 +235,37 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
                 <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Nhập dữ liệu</span>
               </Link>
+              <Link
+                to="/admin/audit-logs"
+                onClick={onNavigate}
+                className={navLinkClass(isAuditLogsActive)}
+              >
+                <ScrollText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Nhật ký kiểm toán</span>
+              </Link>
+              <Link
+                to="/admin/exports"
+                onClick={onNavigate}
+                className={navLinkClass(isExportsActive)}
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Xuất điểm danh</span>
+              </Link>
             </div>
           </div>
         )}
       </nav>
 
-      <div className="pt-3 border-t border-[#DCE5EE]">
+      <div className="pt-3 border-t border-[#DCE5EE] space-y-1">
+        {/* QE-73: đổi mật khẩu */}
+        <Link
+          to="/change-password"
+          onClick={onNavigate}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#73899B] hover:bg-[#E5F4FC] hover:text-[#0789B7] transition-colors"
+        >
+          <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Đổi mật khẩu</span>
+        </Link>
         <button
           type="button"
           onClick={() => {
@@ -342,6 +403,8 @@ export const Layout: React.FC = () => {
               </div>
             )}
 
+            <NotificationBell />
+
             <Button
               variant="outline"
               size="sm"
@@ -419,6 +482,7 @@ export const Layout: React.FC = () => {
 
         {/* Main Content + Figma Footer */}
         <div className="flex-1 min-w-0 flex flex-col bg-[#F3F8FC]">
+          <OfflineQueueBar />
           <main className="flex-1 pb-6 md:pb-8">
             <Outlet />
           </main>
@@ -434,9 +498,9 @@ export const Layout: React.FC = () => {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Điều hướng di động"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around overflow-x-auto gap-1"
       >
-        {(isOwner || isStudent || isBcs || isCvht) && (
+        {(isOwner || isStudent) && (
           <Link
             to="/events"
             className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
@@ -508,6 +572,64 @@ export const Layout: React.FC = () => {
             <MessageSquareWarning className="w-5 h-5" aria-hidden="true" />
             <span>{isCvht ? 'Phúc khảo' : 'Khiếu nại'}</span>
           </Link>
+        )}
+
+        {isAdmin && (
+          <>
+            <Link
+              to="/admin/users"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname === '/admin/users' ? 'text-[#0789B7]' : 'text-[#73899B]'
+              }`}
+            >
+              <Users className="w-5 h-5" aria-hidden="true" />
+              <span>Tài khoản</span>
+            </Link>
+            <Link
+              to="/admin/assignments"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/assignments')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <ClipboardList className="w-5 h-5" aria-hidden="true" />
+              <span>Phân công</span>
+            </Link>
+            <Link
+              to="/admin/imports"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/imports')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <Upload className="w-5 h-5" aria-hidden="true" />
+              <span>Nhập liệu</span>
+            </Link>
+            <Link
+              to="/admin/audit-logs"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/audit-logs')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <ScrollText className="w-5 h-5" aria-hidden="true" />
+              <span>Nhật ký</span>
+            </Link>
+            <Link
+              to="/admin/exports"
+              className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${
+                location.pathname.startsWith('/admin/exports')
+                  ? 'text-[#0789B7]'
+                  : 'text-[#73899B]'
+              }`}
+            >
+              <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
+              <span>Xuất báo cáo</span>
+            </Link>
+          </>
         )}
 
         <div className="flex flex-col items-center gap-1 py-1 px-3 text-xs text-[#73899B]">

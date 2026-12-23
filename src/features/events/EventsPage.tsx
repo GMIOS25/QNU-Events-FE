@@ -18,10 +18,15 @@ import {
   ChevronLeft,
   Filter,
   RotateCcw,
+  Download,
 } from 'lucide-react';
 import { COMMON_ACTIVITY_TYPES, type EventSummary } from './types';
+import { useAuth } from '../auth/AuthContext';
 import { usePerspective } from './perspective';
 import { PerspectiveSwitch } from './PerspectiveSwitch';
+import { StudentRestrictionBanner } from '../restrictions/StudentRestrictionBanner';
+import { canExportEventAttendance } from './exportUtils';
+import { EventExportModal } from './EventExportModal';
 
 function getEventFooterStatus(evt: EventSummary): { label: string; className: string } {
   if (evt.myRegistrationStatus === 'REGISTERED') {
@@ -47,11 +52,17 @@ function getEventFooterStatus(evt: EventSummary): { label: string; className: st
 }
 
 export const EventsPage: React.FC = () => {
-  const { available, perspective, as, isOwnerView: isOwner, setPerspective } = usePerspective();
+  const { user } = useAuth();
+  const { available, perspective, as, isOwnerView: isOwner, isStudentView, setPerspective } =
+    usePerspective();
+  const canExport = canExportEventAttendance(user?.roles, isOwner);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [activityType, setActivityType] = useState('ALL');
   const [page, setPage] = useState(0);
+  const [exportModalState, setExportModalState] = useState<{ open: boolean; eventId?: string }>({
+    open: false,
+  });
 
   // Debounce search input
   React.useEffect(() => {
@@ -112,7 +123,7 @@ export const EventsPage: React.FC = () => {
           </p>
         </div>
 
-        {(available || isOwner) && (
+        {(available || isOwner || canExport) && (
           <div className="flex flex-wrap items-center gap-3">
             {available && (
               <PerspectiveSwitch
@@ -122,6 +133,19 @@ export const EventsPage: React.FC = () => {
                   setPage(0);
                 }}
               />
+            )}
+            {canExport && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={events.length === 0}
+                title={events.length === 0 ? 'Chưa có sự kiện để xuất' : 'Xuất báo cáo điểm danh'}
+                icon={<Download className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => setExportModalState({ open: true, eventId: events[0]?.id })}
+              >
+                Xuất điểm danh
+              </Button>
             )}
             {isOwner && (
               <Link to="/events/new">
@@ -133,6 +157,8 @@ export const EventsPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <StudentRestrictionBanner enabled={isStudentView} context="events" className="mb-6" />
 
       {/* Search & Filter Bar */}
       <div className="mb-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs">
@@ -252,14 +278,28 @@ export const EventsPage: React.FC = () => {
                 </div>
 
                 {/* Card Footer */}
-                <div className="bg-slate-50/70 border-t border-slate-100 px-6 py-3 flex items-center justify-between">
+                <div className="bg-slate-50/70 border-t border-slate-100 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
                   <span className={footerStatus.className}>{footerStatus.label}</span>
 
-                  <Link to={`/events/${evt.id}`}>
-                    <Button variant="ghost" size="sm" icon={<ChevronRight className="w-4 h-4" />}>
-                      Chi tiết
-                    </Button>
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    {canExport && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Xuất điểm danh: ${evt.title}`}
+                        icon={<Download className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() => setExportModalState({ open: true, eventId: evt.id })}
+                      >
+                        Xuất
+                      </Button>
+                    )}
+                    <Link to={`/events/${evt.id}`}>
+                      <Button variant="ghost" size="sm" icon={<ChevronRight className="w-4 h-4" />}>
+                        Chi tiết
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               </div>
               );
@@ -325,6 +365,15 @@ export const EventsPage: React.FC = () => {
               </Link>
             ) : undefined
           }
+        />
+      )}
+
+      {canExport && (
+        <EventExportModal
+          open={exportModalState.open}
+          events={events}
+          initialEventId={exportModalState.eventId}
+          onClose={() => setExportModalState({ open: false })}
         />
       )}
     </div>

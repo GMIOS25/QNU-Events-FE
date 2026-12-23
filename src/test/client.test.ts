@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   apiClient,
   apiClientBlob,
+  apiClientBlobWithMeta,
   ApiErrorException,
   refreshAuthSession,
   setOnTokenRefreshedHandler,
@@ -47,6 +48,13 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
       apiClient('/api/v1/auth/login/', {
         method: 'POST',
         body: JSON.stringify({ loginId: 'sv001', password: 'wrong' }),
+      })
+    ).rejects.toBeInstanceOf(ApiErrorException);
+
+    await expect(
+      apiClient('/api/v1/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ idToken: 'bad-google-token' }),
       })
     ).rejects.toBeInstanceOf(ApiErrorException);
 
@@ -299,5 +307,63 @@ describe('apiClient request URL normalization & 401 reason handling', () => {
     const res = await refreshAuthSession({ notifyListener: false });
     expect(res?.accessToken).toBe('silent-token');
     expect(onRefreshed).not.toHaveBeenCalled();
+  });
+
+  it('apiClientBlobWithMeta returns blob, Content-Disposition/X-Export-Row-Count headers, forwards signal, and retries once after 401 refresh (QE-63)', async () => {
+    let currentToken = 'expired-export-token';
+    setTokenProvider(() => currentToken);
+    document.cookie = 'XSRF-TOKEN=export-xsrf-123; path=/';
+
+    const controller = new AbortController();
+    const capturedSignals: Array<AbortSignal | null | undefined> = [];
+    const capturedAuths: Array<string | null> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = new Headers(init?.headers);
+      if (url.endsWith('/api/v1/auth/refresh')) {
+        currentToken = 'fresh-export-token';
+        return new Response(
+          JSON.stringify({
+            accessToken: currentToken,
+            expiresAt: '2026-12-18T12:00:00Z',
+            user: { id: 'owner-1', loginId: 'owner01', fullName: 'Owner', roles: ['EVENT_OWNER'] },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      capturedSignals.push(init?.signal);
+      capturedAuths.push(headers.get('Authorization'));
+
+      if (headers.get('Authorization') === 'Bearer expired-export-token') {
+        return new Response(
+          JSON.stringify({ code: 'SESSION_EXPIRED', message: 'Phiên đăng nhập đã hết hạn.' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0x53, 0x54, 0x54]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv;charset=UTF-8',
+          'Content-Disposition': 'attachment; filename="event-evt-1-attendance.csv"',
+          'X-Export-Row-Count': '42',
+        },
+      });
+    });
+
+    const result = await apiClientBlobWithMeta('/api/v1/events/evt-1/export?format=csv', {
+      signal: controller.signal,
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.blob).toBeInstanceOf(Blob);
+    expect(result.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="event-evt-1-attendance.csv"'
+    );
+    expect(result.headers.get('X-Export-Row-Count')).toBe('42');
+    expect(capturedAuths).toEqual(['Bearer expired-export-token', 'Bearer fresh-export-token']);
+    expect(capturedSignals).toEqual([controller.signal, controller.signal]);
   });
 });

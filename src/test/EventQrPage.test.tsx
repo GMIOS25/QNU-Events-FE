@@ -73,7 +73,10 @@ describe('EventQrPage (QE-42 / QE-144)', () => {
     expect(screen.queryByTestId('qr-status-active')).not.toBeInTheDocument();
     expect(container.querySelector('.animate-spin')).toBeNull();
     expect(screen.getByText(/Chưa đến hoặc đã hết thời gian điểm danh/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Làm mới ngay/i })).toBeEnabled();
+    const refreshBtn = screen.getByRole('button', { name: /Làm mới ngay/i });
+    expect(refreshBtn).toBeEnabled();
+    expect(refreshBtn.className).toContain('!bg-slate-800');
+    expect(refreshBtn.className).toContain('!text-slate-100');
   });
 
   it('Hiển thị mã QR, spinner và countdown khi API /qr trả 200 OK', async () => {
@@ -97,6 +100,9 @@ describe('EventQrPage (QE-42 / QE-144)', () => {
     expect(screen.getByTestId('qr-status-active')).toBeInTheDocument();
     expect(container.querySelector('.animate-spin')).not.toBeNull();
     expect(screen.getByText('qr1.evt-qr-1.100.validsig')).toBeInTheDocument();
+    const copyBtn = screen.getByRole('button', { name: /Chép mã/i });
+    expect(copyBtn.className).toContain('!bg-slate-800');
+    expect(copyBtn.className).toContain('!text-slate-100');
   });
 
   it('Dừng spinner khi gặp 403 FORBIDDEN và nút Làm mới ngay vẫn gọi refetch', async () => {

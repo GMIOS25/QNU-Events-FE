@@ -20,4 +20,23 @@ jobs:
       - run: npm run typecheck
       - run: npm run test -- --run
       - run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright E2E
+        run: npm run e2e
+      - name: Upload Playwright reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build FE staging container image
+        run: docker build -t qnu-events-fe:ci .
 

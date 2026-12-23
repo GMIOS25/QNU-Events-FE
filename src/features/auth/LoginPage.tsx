@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
+import { GoogleLoginButton } from './GoogleLoginButton';
+import { mapGoogleAuthError } from './googleErrorMap';
 import { Field } from '../../components/Field';
 import { Button } from '../../components/Button';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { forgetPasswordChangeNotice, passwordChangeNotice } from './passwordForm';
 import { ApiErrorException } from '../../api/client';
 import { CalendarCheck, ShieldCheck, UserCheck } from 'lucide-react';
 
@@ -19,15 +22,17 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export const LoginPage: React.FC = () => {
-  const { login, sessionNotice, clearSessionNotice } = useAuth();
+  const { login, loginWithGoogle, sessionNotice, clearSessionNotice } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [serverError, setServerError] = useState<{ message: string; code?: string } | null>(null);
+  const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   const {
     register,
     handleSubmit,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -40,17 +45,29 @@ export const LoginPage: React.FC = () => {
 
   const showDemoAccounts = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_ACCOUNTS === 'true';
   const activeAlert = serverError ?? sessionNotice;
+  // QE-73: trang đổi mật khẩu để lại thông báo trước khi RequireRole đưa người về đây.
+  // Đọc một lần rồi xóa đi trong effect: StrictMode gọi phần khởi tạo state hai lần.
+  // Thông báo biến đi khi người dùng bắt đầu thử đăng nhập, để nó không đứng cạnh lỗi đăng nhập.
+  const [loginNotice, setLoginNotice] = useState(passwordChangeNotice);
+  useEffect(() => {
+    forgetPasswordChangeNotice();
+  }, []);
+
+  const navigateAfterLogin = useCallback(() => {
+    const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
+    const from = fromState?.pathname
+      ? `${fromState.pathname}${fromState.search ?? ''}${fromState.hash ?? ''}`
+      : '/';
+    navigate(from, { replace: true });
+  }, [location.state, navigate]);
 
   const onSubmit = async (data: LoginFormData) => {
     setServerError(null);
+    setLoginNotice(null);
     clearSessionNotice();
     try {
       await login(data.loginId, data.password, Boolean(data.rememberMe));
-      const fromState = (location.state as { from?: { pathname?: string; search?: string; hash?: string } })?.from;
-      const from = fromState?.pathname
-        ? `${fromState.pathname}${fromState.search ?? ''}${fromState.hash ?? ''}`
-        : '/';
-      navigate(from, { replace: true });
+      navigateAfterLogin();
     } catch (err) {
       if (err instanceof ApiErrorException) {
         setServerError({
@@ -64,6 +81,37 @@ export const LoginPage: React.FC = () => {
       }
     }
   };
+
+  const handleGoogleCredential = useCallback(
+    async (idToken: string) => {
+      setServerError(null);
+      setLoginNotice(null);
+      clearSessionNotice();
+      setIsGoogleSubmitting(true);
+      try {
+        await loginWithGoogle(idToken, Boolean(getValues('rememberMe')));
+        navigateAfterLogin();
+      } catch (err) {
+        if (err instanceof ApiErrorException) {
+          setServerError({
+            message: mapGoogleAuthError(err.apiError.code, err.apiError.message),
+            code: err.apiError.code,
+          });
+        } else {
+          setServerError({
+            message: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra kết nối mạng.',
+          });
+        }
+      } finally {
+        setIsGoogleSubmitting(false);
+      }
+    },
+    [clearSessionNotice, getValues, loginWithGoogle, navigateAfterLogin]
+  );
+
+  const handleGoogleClientError = useCallback((message: string) => {
+    setServerError({ message });
+  }, []);
 
   const handleQuickFill = (loginId: string) => {
     setValue('loginId', loginId);
@@ -108,6 +156,15 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
+          {loginNotice && (
+            <div
+              role="status"
+              className="mb-5 p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm"
+            >
+              {loginNotice}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <Field
               label="Tên đăng nhập / Mã sinh viên"
@@ -136,6 +193,13 @@ export const LoginPage: React.FC = () => {
               {...register('password')}
             />
 
+            {/* QE-73: liên kết sang trang quên mật khẩu */}
+            <div className="flex justify-end -mt-1">
+              <Link to="/forgot-password" className="text-sm font-medium text-[#0789B7] hover:underline">
+                Quên mật khẩu?
+              </Link>
+            </div>
+
             <div className="pt-0.5 space-y-1">
               <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
                 <input
@@ -156,12 +220,26 @@ export const LoginPage: React.FC = () => {
                 type="submit"
                 variant="primary"
                 loading={isSubmitting}
+                disabled={isGoogleSubmitting}
                 className="w-full !bg-[#0789B7] hover:!bg-[#087DB4] focus:!ring-[#0789B7] text-white font-semibold"
               >
                 Đăng nhập
               </Button>
             </div>
           </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="flex-1 h-px bg-[#DCE5EE]" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">Hoặc</span>
+            <div className="flex-1 h-px bg-[#DCE5EE]" />
+          </div>
+
+          <GoogleLoginButton
+            onCredential={handleGoogleCredential}
+            onError={handleGoogleClientError}
+            disabled={isSubmitting}
+            loading={isGoogleSubmitting}
+          />
 
           {showDemoAccounts && (
             <div className="mt-6 pt-5 border-t border-[#DCE5EE]">

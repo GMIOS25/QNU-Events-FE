@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../components/Toast';
+import { AuthProvider } from '../features/auth/AuthContext';
 import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { ApiErrorException } from '../api/client';
 import * as reviewApi from '../features/evidence/reviewApi';
@@ -446,5 +448,88 @@ describe('EvidenceReviewPage (QE-43 / QE-150)', () => {
       expect(screen.getByTestId('evidence-image-error')).toBeInTheDocument();
       expect(screen.getByText(/tệp ảnh có thể bị hỏng/i)).toBeInTheDocument();
     });
+  });
+
+  it('13. [QE-222] Khi phê duyệt bị 403 FORBIDDEN tự duyệt, hiển thị đúng thông báo từ backend thay vì thông báo ngoài phạm vi lớp', async () => {
+    const selfReviewMessage = 'Bạn không thể duyệt hoặc từ chối minh chứng điểm danh của chính mình.';
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([pendingSelfItem]));
+    vi.mocked(reviewApi.approveEvidence).mockRejectedValue(
+      new ApiErrorException(403, { code: 'FORBIDDEN', message: selfReviewMessage })
+    );
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Phê duyệt \(ACCEPTED\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(selfReviewMessage)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/ngoài phạm vi lớp bạn được phân công/i)).not.toBeInTheDocument();
+  });
+
+  it('14. [QE-222] Khi từ chối bị 403 FORBIDDEN tự duyệt, hiển thị đúng thông báo từ backend', async () => {
+    const selfReviewMessage = 'Bạn không thể duyệt hoặc từ chối minh chứng điểm danh của chính mình.';
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([pendingSelfItem]));
+    vi.mocked(reviewApi.rejectEvidence).mockRejectedValue(
+      new ApiErrorException(403, { code: 'FORBIDDEN', message: selfReviewMessage })
+    );
+
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText(/Từ chối minh chứng/i), {
+      target: { value: 'Kiểm thử từ chối' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Từ chối minh chứng \(REJECTED\)/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(selfReviewMessage)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/ngoài phạm vi lớp bạn được phân công/i)).not.toBeInTheDocument();
+  });
+
+  it('15. [QE-222] Khi người dùng đang đăng nhập trùng studentId của minh chứng, hiển thị cảnh báo và vô hiệu hóa nút duyệt/từ chối nhưng vẫn xem được ảnh', async () => {
+    const selfUser = {
+      id: pendingSelfItem.studentId,
+      loginId: '4901040001',
+      fullName: pendingSelfItem.studentFullName,
+      roles: ['STUDENT', 'CLASS_REPRESENTATIVE'],
+    };
+    sessionStorage.setItem('qnu_events_access_token', 'test-token');
+    sessionStorage.setItem('qnu_events_user_info', JSON.stringify(selfUser));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(selfUser), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([pendingSelfItem]));
+
+    try {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <AuthProvider>
+              <ToastProvider>
+                <EvidenceReviewPage />
+              </ToastProvider>
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      expect(await screen.findByTestId('self-review-notice')).toHaveTextContent(
+        'Minh chứng của chính bạn — cần BCS khác trong lớp duyệt.'
+      );
+      expect(screen.getByText('Của bạn')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Phê duyệt \(ACCEPTED\)/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Từ chối minh chứng \(REJECTED\)/i })).toBeDisabled();
+      expect(screen.getByLabelText(/Phê duyệt minh chứng/i)).toBeDisabled();
+      expect(screen.getByLabelText(/Từ chối minh chứng/i)).toBeDisabled();
+      expect(await screen.findByRole('img', { name: /Trần Sinh Viên 1/i })).toBeInTheDocument();
+    } finally {
+      fetchSpy.mockRestore();
+      sessionStorage.clear();
+    }
   });
 });

@@ -97,7 +97,12 @@ export function resolveApiUrl(
 
 function isLoginEndpoint(targetUrl: string): boolean {
   const pathOnly = targetUrl.split(/[?#]/)[0].replace(/\/+$/, '');
-  return pathOnly === '/api/v1/auth/login' || pathOnly.endsWith('/auth/login');
+  return (
+    pathOnly === '/api/v1/auth/login' ||
+    pathOnly.endsWith('/auth/login') ||
+    pathOnly === '/api/v1/auth/google' ||
+    pathOnly.endsWith('/auth/google')
+  );
 }
 
 function isLogoutEndpoint(targetUrl: string): boolean {
@@ -250,15 +255,21 @@ export async function apiClient<T>(
   return response.text() as unknown as Promise<T>;
 }
 
+export interface BlobResponse {
+  blob: Blob;
+  headers: Headers;
+  status: number;
+}
+
 /**
- * Performs an authenticated binary fetch (e.g., private evidence image streams with
- * {@code Cache-Control: private, no-store}), reusing the same token injection,
- * silent 401 refresh, and error parsing as {@link apiClient}.
+ * Performs an authenticated binary fetch and returns the Blob together with response
+ * headers and status (e.g., {@code Content-Disposition}, {@code X-Export-Row-Count}),
+ * reusing the same token injection, silent 401 refresh, and error parsing as {@link apiClient}.
  */
-export async function apiClientBlob(
+export async function apiClientBlobWithMeta(
   endpoint: string,
   options: RequestInit & { _retriedAfterRefresh?: boolean } = {}
-): Promise<Blob> {
+): Promise<BlobResponse> {
   const { headers: customHeaders, _retriedAfterRefresh, ...restOptions } = options;
 
   const headers: Record<string, string> = {
@@ -304,7 +315,7 @@ export async function apiClientBlob(
     ) {
       const refreshed = await refreshAuthSession();
       if (refreshed?.accessToken) {
-        return apiClientBlob(endpoint, {
+        return apiClientBlobWithMeta(endpoint, {
           ...options,
           _retriedAfterRefresh: true,
           headers: {
@@ -322,5 +333,22 @@ export async function apiClientBlob(
     throw new ApiErrorException(response.status, errorData);
   }
 
-  return response.blob();
+  return {
+    blob: await response.blob(),
+    headers: response.headers,
+    status: response.status,
+  };
+}
+
+/**
+ * Performs an authenticated binary fetch (e.g., private evidence image streams with
+ * {@code Cache-Control: private, no-store}), reusing the same token injection,
+ * silent 401 refresh, and error parsing as {@link apiClient}.
+ */
+export async function apiClientBlob(
+  endpoint: string,
+  options: RequestInit & { _retriedAfterRefresh?: boolean } = {}
+): Promise<Blob> {
+  const { blob } = await apiClientBlobWithMeta(endpoint, options);
+  return blob;
 }

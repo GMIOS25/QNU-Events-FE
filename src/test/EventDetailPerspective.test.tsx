@@ -266,7 +266,7 @@ describe('EventDetailPage perspective switch [QE-102]', () => {
     await waitFor(() => expect(fetchEventCalls()).toEqual([['evt-1', 'OWNER'], ['evt-1', 'OWNER']]));
   });
 
-  it('offers attendance only in the student view', async () => {
+  it('offers registration and attendance only in the student view', async () => {
     const gps = { attendanceMethod: 'GPS' as const, attendanceOpen: true, gpsLat: 13.7589, gpsLng: 109.2183, allowedRadiusMeters: 60 };
     vi.mocked(eventsApi.fetchEvent).mockImplementation(async (_id, as) =>
       as === 'STUDENT' ? { ...publishedForStudent, ...gps, gpsLat: null, gpsLng: null } : { ...publishedForOwner, ...gps }
@@ -274,11 +274,14 @@ describe('EventDetailPage perspective switch [QE-102]', () => {
     renderDetailPage();
     await screen.findByRole('heading', { name: 'Bảng điều khiển sự kiện' });
 
+    expect(screen.getByText(/Chế độ quản lý: Sinh viên thuộc lớp được mời/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Đăng ký giữ chỗ/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('gps-attendance-panel')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sinh viên' }));
 
     expect(await screen.findByTestId('gps-attendance-panel')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Đăng ký giữ chỗ/i })).toBeInTheDocument();
   });
 
   it('gives an account with a single role no switch and leaves its request as before', async () => {

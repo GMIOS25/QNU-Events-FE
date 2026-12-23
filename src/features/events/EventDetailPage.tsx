@@ -30,12 +30,17 @@ import {
   FileClock,
   Trash2,
   WifiOff,
+  Download,
 } from 'lucide-react';
 import type { PreviewResponse } from './types';
 import { DEFAULT_GPS_RADIUS_METERS } from '../attendance/gpsUtils';
 import { describePoolScope, poolNotes } from './poolUtils';
+import { useAuth } from '../auth/AuthContext';
 import { eventDetailQueryKey, usePerspective } from './perspective';
 import { PerspectiveSwitch } from './PerspectiveSwitch';
+import { StudentRestrictionBanner } from '../restrictions/StudentRestrictionBanner';
+import { canExportEventAttendance } from './exportUtils';
+import { EventExportModal } from './EventExportModal';
 
 function FactTile({
   icon,
@@ -80,6 +85,7 @@ function EventBanner({ url, className }: { url: string; className: string }) {
 export const EventDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   // Người có cả hai vai trò chọn góc nhìn; hai góc nhìn của một sự kiện là hai dữ liệu khác nhau.
   const {
     available: canSwitchPerspective,
@@ -89,6 +95,7 @@ export const EventDetailPage: React.FC = () => {
     isStudentView: isStudent,
     setPerspective,
   } = usePerspective();
+  const canExport = canExportEventAttendance(user?.roles, isOwner);
   const queryClient = useQueryClient();
   const detailQueryKey = eventDetailQueryKey(id ?? '', as);
   const toast = useToast();
@@ -97,6 +104,7 @@ export const EventDetailPage: React.FC = () => {
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const { data: event, isLoading, error } = useQuery({
@@ -226,59 +234,86 @@ export const EventDetailPage: React.FC = () => {
   const isDraft = event.status === 'DRAFT';
   const isPublished = event.status === 'PUBLISHED';
 
-  const ownerActions = isOwner ? (
-    <>
-      {(isDraft || isPublished) && (
-        <Link to={`/events/${event.id}/edit`}>
-          <Button variant="outline" size="sm" icon={<Edit className="w-4 h-4" />}>
-            Chỉnh sửa
-          </Button>
-        </Link>
-      )}
+  const ownerActions =
+    isOwner || canExport ? (
+      <>
+        {isOwner && (isDraft || isPublished) && (
+          <Link to={`/events/${event.id}/edit`}>
+            <Button variant="outline" size="sm" icon={<Edit className="w-4 h-4" />}>
+              Chỉnh sửa
+            </Button>
+          </Link>
+        )}
 
-      {isDraft && (
-        <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            icon={<Trash2 className="w-4 h-4" />}
-            className="text-red-600 hover:text-red-700 hover:bg-red-50"
-            onClick={() => {
-              setActionError(null);
-              setConfirmDelete(true);
-            }}
-          >
-            Xóa sự kiện
-          </Button>
+        {isOwner && isDraft && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              icon={<Trash2 className="w-4 h-4" />}
+              className="text-red-600 hover:text-red-700 hover:bg-red-50"
+              onClick={() => {
+                setActionError(null);
+                setConfirmDelete(true);
+              }}
+            >
+              Xóa sự kiện
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={previewMutation.isPending}
+              onClick={() => previewMutation.mutate()}
+              icon={<Send className="w-4 h-4" />}
+            >
+              Xem trước &amp; Công bố
+            </Button>
+          </>
+        )}
+
+        {isOwner && isPublished && event.attendanceMethod === 'DYNAMIC_QR' && (
           <Button
             variant="primary"
             size="sm"
-            loading={previewMutation.isPending}
-            onClick={() => previewMutation.mutate()}
-            icon={<Send className="w-4 h-4" />}
+            onClick={() => navigate(`/events/${event.id}/qr`)}
+            icon={<QrCode className="w-4 h-4" />}
           >
-            Xem trước & Công bố
+            Màn hình chiếu QR
           </Button>
-        </>
-      )}
+        )}
 
-      {isPublished && event.attendanceMethod === 'DYNAMIC_QR' && (
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => navigate(`/events/${event.id}/qr`)}
-          icon={<QrCode className="w-4 h-4" />}
-        >
-          Màn hình chiếu QR
-        </Button>
-      )}
-    </>
-  ) : null;
+        {/* QE-218 / BUG-FE-01: server trả danh sách người tham gia cho mọi phương thức điểm danh nên mọi sự kiện đã công bố đều có lối vào. */}
+        {isOwner && isPublished && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => navigate(`/events/${event.id}/participants`)}
+            icon={<Users className="w-4 h-4" />}
+          >
+            Theo dõi người tham gia
+          </Button>
+        )}
+
+        {canExport && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setIsExportOpen(true)}
+            icon={<Download className="w-4 h-4" aria-hidden="true" />}
+          >
+            Xuất điểm danh
+          </Button>
+        )}
+      </>
+    ) : null;
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
       {topBar(ownerActions)}
+
+      <StudentRestrictionBanner enabled={isStudent} context="event-detail" className="mb-6" />
 
       {actionError && (
         <div className="mb-6">
@@ -610,6 +645,23 @@ export const EventDetailPage: React.FC = () => {
         onConfirm={() => deleteMutation.mutate()}
         onCancel={() => setConfirmDelete(false)}
       />
+
+      {canExport && (
+        <EventExportModal
+          open={isExportOpen}
+          events={[
+            {
+              id: event.id,
+              title: event.title,
+              status: event.status,
+              registeredCount: event.registeredCount,
+              audienceClasses: event.audienceClasses,
+            },
+          ]}
+          initialEventId={event.id}
+          onClose={() => setIsExportOpen(false)}
+        />
+      )}
     </div>
   );
 };

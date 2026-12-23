@@ -162,12 +162,86 @@ export interface EventQueryParams {
   as?: EventPerspective;
 }
 
+// Góc nhìn của lịch (QE-105). Thứ tự trong mảng cũng là thứ tự backend dùng khi người nhiều vai trò bỏ qua `as`.
+export const CALENDAR_PERSPECTIVES = ['OWNER', 'CVHT', 'STUDENT'] as const;
+export type CalendarPerspective = (typeof CALENDAR_PERSPECTIVES)[number];
+
+export const CALENDAR_VIEWS = ['WEEK', 'MONTH'] as const;
+export type CalendarView = (typeof CALENDAR_VIEWS)[number];
+
+export interface CalendarWindow {
+  readonly view: CalendarView;
+  // Thời điểm ISO-8601; backend trả sự kiện giao với [from, to).
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface CalendarQuery extends CalendarWindow {
+  readonly as?: CalendarPerspective;
+}
+
+export interface CalendarEventItem {
+  readonly id: string;
+  readonly title: string;
+  readonly location: string;
+  readonly startAt: string;
+  readonly endAt: string;
+  readonly status: EventSummary['status'];
+  readonly activityType: string;
+  readonly activityPoints: number;
+  // Chỉ có giá trị khi status === "CANCELLED".
+  readonly cancelReason?: string | null;
+  // Chỉ có ở góc nhìn STUDENT.
+  readonly myRegistrationStatus?: Extract<RegistrationStatus, 'REGISTERED' | 'WAITING_LIST'> | null;
+}
+
 export interface Page<T> {
   content: T[];
   totalElements: number;
   totalPages: number;
   size: number;
   number: number;
+}
+
+// Danh sách người tham gia cho chủ sự kiện (QE-75); trạng thái và cách điểm danh dùng chung bộ giá trị với lịch sử điểm danh.
+export type ParticipantAttendanceStatus = HistoryAttendanceStatus;
+export type ParticipantAttendanceMethod = HistoryItem['method'];
+
+export interface EventParticipantItem {
+  readonly studentId: string;
+  readonly studentCode: string | null;
+  readonly fullName: string;
+  readonly className: string | null;
+  readonly status: RegistrationStatus;
+  // Chỉ có khi lần đăng ký được xếp vào pool.
+  readonly poolId?: string;
+  // Chỉ có khi status === 'WAITING_LIST'.
+  readonly waitOrder?: number;
+  readonly attendanceStatus: ParticipantAttendanceStatus;
+  // Hai trường dưới vắng mặt khi sinh viên chưa điểm danh.
+  readonly attendanceMethod?: ParticipantAttendanceMethod;
+  readonly attendanceAt?: string;
+  readonly registeredAt: string;
+}
+
+export interface ParticipantCounters {
+  // Bộ đếm của cả sự kiện, không phụ thuộc bộ lọc của danh sách.
+  readonly registered: number;
+  readonly waitingList: number;
+  readonly checkedIn: number;
+  readonly pendingEvidence: number;
+}
+
+export interface EventParticipantsPage extends Page<EventParticipantItem> {
+  readonly counters: ParticipantCounters;
+}
+
+export interface EventParticipantsQuery {
+  readonly page: number;
+  readonly size: number;
+  readonly status?: RegistrationStatus;
+  readonly attendance?: ParticipantAttendanceStatus;
+  readonly q?: string;
 }
 
 export interface RegistrationResponse {
@@ -235,6 +309,51 @@ export interface ProxyEvidenceCheckInResponse {
   evidenceId: string;
   status: string;
   isProxy: boolean;
+}
+
+export type OfflineSyncMethod = 'OFFLINE_QR' | 'OFFLINE_GPS' | 'EVIDENCE';
+
+export interface OfflineSyncItemRequest {
+  clientAttemptId: string;
+  payloadSha256: string;
+  method: OfflineSyncMethod;
+  capturedAt: string;
+  token?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  fileRef?: string;
+}
+
+export interface OfflineSyncBatchRequest {
+  items: OfflineSyncItemRequest[];
+}
+
+export interface OfflineSyncItemResult {
+  clientAttemptId: string;
+  outcome: 'ACCEPTED' | 'PENDING' | 'REJECTED';
+  attendanceStatus: 'ACCEPTED' | 'PENDING' | 'NOT_CHECKED_IN';
+  reasonCode?: string | null;
+  detailReason?: string | null;
+  message?: string | null;
+  isOfflineLateSync: boolean;
+  httpStatus: number;
+  replayed: boolean;
+  attendanceId?: string | null;
+  evidenceId?: string | null;
+  acceptedAt?: string | null;
+  submittedAt?: string | null;
+  syncDeadlineAt?: string | null;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number | null;
+  attemptCount?: number | null;
+  maxAttempts?: number | null;
+  remainingAttempts?: number | null;
+  canRetry?: boolean | null;
+}
+
+export interface OfflineSyncBatchResponse {
+  results: OfflineSyncItemResult[];
 }
 
 export interface MyAttendanceResponse {
