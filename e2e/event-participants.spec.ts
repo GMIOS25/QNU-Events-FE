@@ -48,6 +48,7 @@ const WAIT_ORDER = 3;
 const OWNED_REGISTERED_COUNT = 40;
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
+const HTTP_SERVER_ERROR = 500;
 const FIXTURE_POINTS = 5;
 const FIXTURE_QUOTA = 100;
 const FIXTURE_ROTATION_SECONDS = 10;
@@ -58,6 +59,23 @@ const FIXTURE_VALID_SECONDS = 8;
 const FIXTURE_OWNER_ID = 'owner-uuid-75';
 const FIXTURE_CLASS_ID = 'k49-cntt1';
 const MS_PER_SECOND = 1000;
+const API_PREFIX = '/api/';
+const DETAIL_PAGE_PATH = `/events/${EVENT_ID}`;
+const PARTICIPANTS_PAGE_PATH = `/events/${EVENT_ID}/participants`;
+const EVENT_TITLE = 'QE-75 e2e — Hội thảo viết phần mềm';
+const BACK_LINK_NAME = 'Quay lại chi tiết';
+const QR_SCREEN_LINK_NAME = 'Màn hình chiếu QR';
+const RETRY_BUTTON_NAME = 'Thử lại';
+const UNAUTHORIZED_PAGE_PATH = '/unauthorized';
+const UNAUTHORIZED_HEADING = 'Không có quyền truy cập';
+const NO_REQUESTS = 0;
+const TWO_REQUESTS = 2;
+const THREE_REQUESTS = 3;
+const FIXTURE_GPS_LAT = 13.7589;
+const FIXTURE_GPS_LNG = 109.2183;
+const FIXTURE_GPS_RADIUS_METERS = 75;
+// Server trả danh sách người tham gia cho mọi phương thức điểm danh (A-QE75-01), nên mọi sự kiện đã công bố đều có lối vào.
+const METHODS_WITHOUT_QR_SCREEN: readonly EventDetail['attendanceMethod'][] = ['GPS', 'EVIDENCE'];
 const REFRESH_WAIT_MS = 12_000;
 const THIN_WIDTH = 320;
 const THIN_HEIGHT = 640;
@@ -139,17 +157,24 @@ function qrToken(): QrToken {
   };
 }
 
-async function stubEventAndQr(page: Page): Promise<void> {
-  const event: EventDetail = {
+function eventOf(attendanceMethod: EventDetail['attendanceMethod']): EventDetail {
+  return {
     id: EVENT_ID,
-    title: 'QE-75 e2e — Hội thảo viết phần mềm',
+    title: EVENT_TITLE,
     location: 'Hội trường B',
     startAt: '2026-12-18T08:00:00Z',
     endAt: '2026-12-18T11:00:00Z',
     registrationDeadline: '2026-12-17T23:59:59Z',
     attendanceOpenAt: '2026-12-18T07:45:00Z',
     attendanceCloseAt: '2026-12-18T11:15:00Z',
-    attendanceMethod: 'DYNAMIC_QR',
+    attendanceMethod,
+    ...(attendanceMethod === 'GPS'
+      ? {
+          gpsLat: FIXTURE_GPS_LAT,
+          gpsLng: FIXTURE_GPS_LNG,
+          allowedRadiusMeters: FIXTURE_GPS_RADIUS_METERS,
+        }
+      : {}),
     qrRotationSeconds: FIXTURE_ROTATION_SECONDS,
     qrGraceSeconds: FIXTURE_GRACE_SECONDS,
     quotaTotal: FIXTURE_QUOTA,
@@ -164,8 +189,29 @@ async function stubEventAndQr(page: Page): Promise<void> {
     audienceClassIds: [FIXTURE_CLASS_ID],
     version: FIXTURE_VERSION,
   };
-  await page.route(pathIs(EVENT_API_PATH), (route: Route) => fulfillJson(route, HTTP_OK, event));
+}
+
+async function stubEvent(
+  page: Page,
+  attendanceMethod: EventDetail['attendanceMethod'] = 'DYNAMIC_QR'
+): Promise<void> {
+  await page.route(pathIs(EVENT_API_PATH), (route: Route) =>
+    fulfillJson(route, HTTP_OK, eventOf(attendanceMethod))
+  );
+}
+
+async function stubEventAndQr(page: Page): Promise<void> {
+  await stubEvent(page);
   await page.route(pathIs(QR_API_PATH), (route: Route) => fulfillJson(route, HTTP_OK, qrToken()));
+}
+
+// Ghi lại mọi yêu cầu tới một API: trang theo dõi không dùng mã QR nên không được gọi API /qr.
+function requestsTo(page: Page, apiPath: string): string[] {
+  const urls: string[] = [];
+  page.on('request', (request: Request) => {
+    if (new URL(request.url()).pathname === apiPath) urls.push(request.url());
+  });
+  return urls;
 }
 
 // Trả về danh sách tham số của các yêu cầu GET /participants đã nhận.
@@ -184,6 +230,23 @@ async function stubParticipants(
 }
 
 const NOT_FOUND_MESSAGE = 'Không tìm thấy sự kiện hoặc bạn không phải chủ sự kiện này.';
+const UNAVAILABLE_MESSAGE = 'Không tải được thông tin sự kiện.';
+const SERVER_ERROR_BODY = { code: 'INTERNAL_ERROR', message: 'Thông báo từ server.' };
+
+interface HiddenEntryCase {
+  readonly label: string;
+  readonly roles: readonly UserRole[];
+  readonly status: EventDetail['status'];
+}
+
+const ENTRY_HIDDEN_CASES: readonly HiddenEntryCase[] = [
+  { label: 'a student', roles: ['STUDENT'], status: 'PUBLISHED' },
+  { label: 'an advisor', roles: ['CVHT'], status: 'PUBLISHED' },
+  { label: 'the owner while the event is still a draft', roles: ['EVENT_OWNER'], status: 'DRAFT' },
+  { label: 'the owner after the event is cancelled', roles: ['EVENT_OWNER'], status: 'CANCELLED' },
+];
+
+const serverFailure = (): ParticipantsReply => ({ status: HTTP_SERVER_ERROR, body: SERVER_ERROR_BODY });
 
 const person = (overrides: Partial<EventParticipantItem>): EventParticipantItem => ({
   studentId: 'sv-1',
@@ -432,5 +495,138 @@ test.describe('Event participants monitor (QE-75)', () => {
 
     await expect(rosterTable(page).getByText(ACCEPTED_NAME, { exact: true })).toBeVisible();
     expect(await horizontalOverflow(page)).toBeLessThanOrEqual(overflowWhileClosed);
+  });
+});
+
+// QE-218 / BUG-FE-01: chủ sự kiện của sự kiện GPS hoặc minh chứng cũng có lối vào màn theo dõi người tham gia.
+test.describe('Event participants page (QE-218)', () => {
+  // Chặn mọi API trước; route đăng ký sau được ưu tiên nên chỉ API cần thiết có câu trả lời giả.
+  async function blockEveryApi(page: Page): Promise<void> {
+    await page.route(
+      (url) => url.pathname.startsWith(API_PREFIX),
+      (route: Route) => route.abort('connectionrefused')
+    );
+  }
+
+  METHODS_WITHOUT_QR_SCREEN.forEach((method) => {
+    test(`opens from the detail page of a published ${method} event and never asks for a QR code`, async ({
+      page,
+    }) => {
+      await blockEveryApi(page);
+      await signInAs(page, ['EVENT_OWNER']);
+      await stubEvent(page, method);
+      await stubParticipants(page, (params) => ok(rosterPage(params)));
+      const qrRequests = requestsTo(page, QR_API_PATH);
+
+      await page.goto(DETAIL_PAGE_PATH);
+      await page.getByRole('button', { name: TOGGLE_NAME }).click();
+      await page.waitForURL((url) => url.pathname === PARTICIPANTS_PAGE_PATH);
+
+      await expect(summary(page)).toContainText(`Đã điểm danh${CHECKED_IN_COUNT}`);
+      await expect(scanHeading(page)).toHaveCount(0);
+      await expect(page.getByRole('link', { name: BACK_LINK_NAME })).toHaveAttribute(
+        'href',
+        DETAIL_PAGE_PATH
+      );
+      expect(qrRequests).toHaveLength(NO_REQUESTS);
+
+      await openRoster(page);
+      await expect(rosterTable(page).getByText(PENDING_NAME, { exact: true })).toBeVisible();
+    });
+  });
+
+  test('goes from the detail page to the participants page and on to the QR screen of a QR event', async ({
+    page,
+  }) => {
+    await blockEveryApi(page);
+    await signInAs(page, ['EVENT_OWNER']);
+    await stubEventAndQr(page);
+    await stubParticipants(page, (params) => ok(rosterPage(params)));
+
+    await page.goto(DETAIL_PAGE_PATH);
+    await expect(page.getByRole('button', { name: QR_SCREEN_LINK_NAME })).toBeVisible();
+    await page.getByRole('button', { name: TOGGLE_NAME }).click();
+    await page.waitForURL((url) => url.pathname === PARTICIPANTS_PAGE_PATH);
+    await expect(summary(page)).toContainText(`Đã điểm danh${CHECKED_IN_COUNT}`);
+
+    await page.getByRole('link', { name: QR_SCREEN_LINK_NAME }).click();
+
+    await page.waitForURL((url) => url.pathname === QR_PAGE_PATH);
+    await expect(page.getByText(QR_TOKEN)).toBeVisible();
+  });
+
+  // Nút chỉ dành cho chủ sự kiện của sự kiện đã công bố; e2e dùng auth thật nên kiểm lại điều kiện hiển thị.
+  ENTRY_HIDDEN_CASES.forEach(({ label, roles, status }) => {
+    test(`hides the entry on the detail page from ${label}`, async ({ page }) => {
+      await blockEveryApi(page);
+      await signInAs(page, roles);
+      await page.route(pathIs(EVENT_API_PATH), (route: Route) =>
+        fulfillJson(route, HTTP_OK, { ...eventOf('GPS'), status })
+      );
+
+      await page.goto(DETAIL_PAGE_PATH);
+      await expect(page.getByText(EVENT_TITLE).first()).toBeVisible();
+
+      await expect(page.getByRole('button', { name: TOGGLE_NAME })).toHaveCount(0);
+    });
+  });
+
+  test('sends a student to the unauthorized page without asking for participants', async ({ page }) => {
+    await blockEveryApi(page);
+    await signInAs(page, ['STUDENT']);
+    const participantsRequests = requestsTo(page, PARTICIPANTS_API_PATH);
+
+    await page.goto(PARTICIPANTS_PAGE_PATH);
+
+    await page.waitForURL((url) => url.pathname === UNAUTHORIZED_PAGE_PATH);
+    await expect(page.getByRole('heading', { name: UNAUTHORIZED_HEADING })).toBeVisible();
+    expect(participantsRequests).toHaveLength(NO_REQUESTS);
+  });
+
+  test('explains when the event cannot be seen by this owner and does not ask for participants', async ({
+    page,
+  }) => {
+    await blockEveryApi(page);
+    await signInAs(page, ['EVENT_OWNER']);
+    const notFound = { code: 'NOT_FOUND', message: 'Thông báo từ server.' };
+    await page.route(pathIs(EVENT_API_PATH), (route: Route) =>
+      fulfillJson(route, HTTP_NOT_FOUND, notFound)
+    );
+    const participantsRequests = requestsTo(page, PARTICIPANTS_API_PATH);
+
+    await page.goto(PARTICIPANTS_PAGE_PATH);
+
+    await expect(page.getByText(NOT_FOUND_MESSAGE)).toBeVisible();
+    await expect(summary(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: RETRY_BUTTON_NAME })).toHaveCount(0);
+    expect(participantsRequests).toHaveLength(NO_REQUESTS);
+  });
+
+  test('asks once more by itself when the event cannot be loaded, then shows the monitor after a retry', async ({
+    page,
+  }) => {
+    await blockEveryApi(page);
+    await signInAs(page, ['EVENT_OWNER']);
+    await stubParticipants(page, (params) => ok(rosterPage(params)));
+    // Hai lần hỏi đầu (lần thứ hai là tự động sau 1 giây) lỗi server; từ lần thứ ba server trả sự kiện.
+    const replies: ParticipantsReply[] = [serverFailure(), serverFailure()];
+    await page.route(pathIs(EVENT_API_PATH), (route: Route) => {
+      const reply = replies.shift() ?? ok(eventOf('GPS'));
+      return fulfillJson(route, reply.status, reply.body);
+    });
+    const eventRequests = requestsTo(page, EVENT_API_PATH);
+
+    await page.goto(PARTICIPANTS_PAGE_PATH);
+
+    await expect(page.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
+    await expect(page.getByRole('button', { name: RETRY_BUTTON_NAME })).toBeVisible();
+    await expect(summary(page)).toHaveCount(0);
+    expect(eventRequests).toHaveLength(TWO_REQUESTS);
+
+    await page.getByRole('button', { name: RETRY_BUTTON_NAME }).click();
+
+    await expect(summary(page)).toContainText(`Đã điểm danh${CHECKED_IN_COUNT}`);
+    await expect(page.getByText(UNAVAILABLE_MESSAGE)).toHaveCount(0);
+    expect(eventRequests).toHaveLength(THREE_REQUESTS);
   });
 });
