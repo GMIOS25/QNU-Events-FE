@@ -11,6 +11,7 @@ import { EventsPage } from '../features/events/EventsPage';
 import { EventDetailPage } from '../features/events/EventDetailPage';
 import { EventFormPage } from '../features/events/EventFormPage';
 import { EventQrPage } from '../features/events/EventQrPage';
+import { EventParticipantsPage } from '../features/events/EventParticipantsPage';
 import { CalendarPage } from '../features/events/CalendarPage';
 import { EvidenceReviewPage } from '../features/evidence/EvidenceReviewPage';
 import { HistoryPage } from '../features/history';
@@ -200,6 +201,15 @@ export const router = createBrowserRouter([
     element: (
       <RequireRole roles={['EVENT_OWNER']}>
         <EventQrPage />
+      </RequireRole>
+    ),
+  },
+  {
+    // QE-218 / BUG-FE-01: màn theo dõi người tham gia, dùng cho mọi phương thức điểm danh.
+    path: '/events/:id/participants',
+    element: (
+      <RequireRole roles={['EVENT_OWNER']}>
+        <EventParticipantsPage />
       </RequireRole>
     ),
   },
