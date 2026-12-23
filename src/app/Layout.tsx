@@ -119,16 +119,18 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 
       {/* Grouped Navigation Sections */}
       <nav aria-label="Điều hướng chính" className="flex-1 flex flex-col gap-5">
-        {(isOwner || isStudent || isBcs || isCvht) && (
+        {(isOwner || isStudent || isCvht) && (
           <div>
             <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#73899B]">
               SỰ KIỆN
             </p>
             <div className="space-y-1">
-              <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
-                <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
-              </Link>
+              {(isOwner || isStudent) && (
+                <Link to="/events" onClick={onNavigate} className={navLinkClass(isEventsActive)}>
+                  <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{isOwner ? 'Sự kiện của tôi' : 'Sự kiện'}</span>
+                </Link>
+              )}
 
               {isOwner && (
                 <Link to="/events/new" onClick={onNavigate} className={navLinkClass(isCreateEventActive)}>
@@ -498,7 +500,7 @@ export const Layout: React.FC = () => {
         aria-label="Điều hướng di động"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#DCE5EE] px-4 py-2 flex items-center justify-around overflow-x-auto gap-1"
       >
-        {(isOwner || isStudent || isBcs || isCvht) && (
+        {(isOwner || isStudent) && (
           <Link
             to="/events"
             className={`flex flex-col items-center gap-1 py-1 px-3 text-xs font-medium whitespace-nowrap ${

@@ -66,7 +66,7 @@ export const router = createBrowserRouter([
       {
         path: 'events',
         element: (
-          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+          <RequireRole roles={['STUDENT', 'EVENT_OWNER']}>
             <EventsPage />
           </RequireRole>
         ),
@@ -82,7 +82,7 @@ export const router = createBrowserRouter([
       {
         path: 'events/:id',
         element: (
-          <RequireRole roles={['STUDENT', 'CLASS_REPRESENTATIVE', 'CVHT', 'EVENT_OWNER']}>
+          <RequireRole roles={['STUDENT', 'EVENT_OWNER']}>
             <EventDetailPage />
           </RequireRole>
         ),

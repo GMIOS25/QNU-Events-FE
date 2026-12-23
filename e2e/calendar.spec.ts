@@ -477,17 +477,43 @@ test.describe('Event calendar (QE-105)', () => {
     expect(await link.getAttribute('class')).toContain(ACTIVE_LINK_CLASS);
   });
 
-  test('hides the calendar link from an account that only reviews evidence', async ({ page }) => {
+  test('hides events and calendar links from an account that only reviews evidence and blocks /events [QE-219]', async ({
+    page,
+  }) => {
     await signInAs(page, ['CLASS_REPRESENTATIVE']);
-    await stubEventsList(page);
-    await page.goto(EVENTS_PAGE_PATH);
+    await page.route('**/api/v1/review/evidences*', (route) =>
+      route.fulfill({
+        status: HTTP_OK,
+        contentType: JSON_CONTENT_TYPE,
+        body: JSON.stringify({ content: [], totalElements: 0, totalPages: 0, size: 20, number: 0 }),
+      })
+    );
+    await page.goto('/review');
 
     const mainNav = page.getByRole('navigation', { name: MAIN_NAV_NAME });
-    await expect(mainNav.getByRole('link', { name: 'Sự kiện', exact: true })).toBeVisible();
     await expect(mainNav.getByRole('link', { name: 'Duyệt minh chứng', exact: true })).toBeVisible();
+    await expect(mainNav.getByRole('link', { name: 'Sự kiện', exact: true })).toHaveCount(0);
     await expect(mainNav.getByRole('link', { name: CALENDAR_LINK_NAME, exact: true })).toHaveCount(
       0
     );
+
+    await page.goto(EVENTS_PAGE_PATH);
+    await page.waitForURL((url) => url.pathname === UNAUTHORIZED_PAGE_PATH);
+  });
+
+  test('hides events link from an advisor-only account and blocks direct /events navigation [QE-219]', async ({
+    page,
+  }) => {
+    await signInAs(page, ['CVHT']);
+    await stubCalendar(page, () => ok([seminar()]));
+    await page.goto(CALENDAR_PAGE_PATH);
+
+    const mainNav = page.getByRole('navigation', { name: MAIN_NAV_NAME });
+    await expect(mainNav.getByRole('link', { name: CALENDAR_LINK_NAME, exact: true })).toBeVisible();
+    await expect(mainNav.getByRole('link', { name: 'Sự kiện', exact: true })).toHaveCount(0);
+
+    await page.goto(EVENTS_PAGE_PATH);
+    await page.waitForURL((url) => url.pathname === UNAUTHORIZED_PAGE_PATH);
   });
 
   test('sends an account without any calendar role to the unauthorized page', async ({ page }) => {
