@@ -570,12 +570,22 @@ export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> =
   // Đang hiện dữ liệu tạm của trang khác hay trang mới bị lỗi: nhớ lần hỏi thành công gần nhất, vì lúc đó thư viện trả `dataUpdatedAt` bằng 0.
   const loadedHere = lastLoaded?.eventId === eventId ? lastLoaded : undefined;
   const loadedNow = participants.isPlaceholderData ? undefined : participants.data;
-  if (loadedNow && participants.dataUpdatedAt !== loadedHere?.updatedAt) {
-    setLastLoaded({ eventId, data: loadedNow, updatedAt: participants.dataUpdatedAt });
-  }
+  // Ghi nhớ trong effect chứ không đổi state ngay khi render (QE-221 / BUG-FE-04).
+  useEffect(() => {
+    if (loadedNow) {
+      // QE-221 yêu cầu không đổi state ngay trong render, nên effect là chỗ duy nhất còn lại để ghi nhớ lần hỏi thành công.
+      // oxlint-disable-next-line react/set-state-in-effect
+      setLastLoaded({ eventId, data: loadedNow, updatedAt: participants.dataUpdatedAt });
+    }
+  }, [eventId, loadedNow, participants.dataUpdatedAt]);
   // Sau khi server từ chối thì không hiện lại số liệu của lần trước; bộ đếm tính trên toàn sự kiện nên lần cũ vẫn đáng giữ khi chỉ là lỗi mạng.
   const summaryData =
     participants.data ?? (isClientError(participants.error) ? undefined : loadedHere?.data);
+  // Điều ghi trong effect đến muộn hơn một lần render, nên dữ liệu vừa tải về lấy mốc thời gian thẳng từ truy vấn;
+  // mốc đã nhớ chỉ dùng khi đang hiện dữ liệu tạm hoặc khi trang mới bị lỗi.
+  const shownAt = loadedNow
+    ? participants.dataUpdatedAt
+    : (loadedHere?.updatedAt ?? NO_TIMESTAMP);
 
   const retry = (): void => {
     void participants.refetch();
@@ -609,7 +619,7 @@ export const EventParticipantsMonitor: React.FC<EventParticipantsMonitorProps> =
         <SummaryStatus
           data={summaryData}
           error={participants.error}
-          updatedAt={loadedHere?.updatedAt ?? NO_TIMESTAMP}
+          updatedAt={shownAt}
           onRetry={retry}
         />
         <div ref={toggleRef}>
