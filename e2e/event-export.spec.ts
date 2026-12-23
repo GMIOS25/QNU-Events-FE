@@ -357,15 +357,24 @@ test.describe('Event Attendance Export Modal & RBAC [QE-63]', () => {
     await expect(dialog).toContainText('Tập dữ liệu rỗng (0 dòng khớp bộ lọc)');
   });
 
-  test('Scenario 3: RBAC hides Export buttons for STUDENT/BCS/CVHT and surfaces 403/404 API errors safely', async ({ page }) => {
-    for (const disallowedUser of [STUDENT_USER, BCS_USER, CVHT_USER]) {
-      await seedAuthAndCommonRoutes(page, disallowedUser);
+  test('Scenario 3: RBAC hides Export buttons for STUDENT, blocks pure BCS/CVHT on /events [QE-219], and surfaces 403/404 API errors safely', async ({ page }) => {
+    await seedAuthAndCommonRoutes(page, STUDENT_USER);
+    await page.goto('/events');
+    await expect(page.getByText(EVENT_PUBLISHED.title)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Xuất điểm danh/ })).toHaveCount(0);
+
+    await page.goto(`/events/${EVENT_PUBLISHED.id}`);
+    await expect(page.getByRole('heading', { name: EVENT_PUBLISHED.title })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Xuất điểm danh/ })).toHaveCount(0);
+
+    for (const restrictedUser of [BCS_USER, CVHT_USER]) {
+      await seedAuthAndCommonRoutes(page, restrictedUser);
       await page.goto('/events');
-      await expect(page.getByText(EVENT_PUBLISHED.title)).toBeVisible();
+      await page.waitForURL((url) => url.pathname === '/unauthorized');
       await expect(page.getByRole('button', { name: /Xuất điểm danh/ })).toHaveCount(0);
 
       await page.goto(`/events/${EVENT_PUBLISHED.id}`);
-      await expect(page.getByRole('heading', { name: EVENT_PUBLISHED.title })).toBeVisible();
+      await page.waitForURL((url) => url.pathname === '/unauthorized');
       await expect(page.getByRole('button', { name: /Xuất điểm danh/ })).toHaveCount(0);
     }
 

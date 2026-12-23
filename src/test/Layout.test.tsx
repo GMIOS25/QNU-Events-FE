@@ -34,6 +34,7 @@ function renderLayout(initialEntry = '/events') {
         <Route path="/" element={<Layout />}>
           <Route path="events" element={<div>Trang sự kiện</div>} />
           <Route path="calendar" element={<div>Trang lịch</div>} />
+          <Route path="review" element={<div>Trang duyệt minh chứng</div>} />
           <Route path="admin/assignments" element={<div>Trang phân công</div>} />
           <Route path="admin/imports" element={<div>Trang nhập dữ liệu</div>} />
           <Route path="admin/exports" element={<div>Trang xuất báo cáo</div>} />
@@ -216,5 +217,47 @@ describe('Layout navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mở menu điều hướng' }));
 
     expect(screen.getAllByRole('link', { name: 'Lịch sự kiện' })).toHaveLength(SIDEBAR_AND_DRAWER);
+  });
+
+  it('[QE-219] hides /events links from pure CVHT in sidebar and mobile bar while keeping calendar and appeals', () => {
+    setUserRoles(['CVHT']);
+    renderLayout('/calendar');
+
+    const mainNav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+
+    expect(within(mainNav).queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    expect(within(mainNav).getByRole('link', { name: 'Lịch sự kiện' })).toHaveAttribute('href', '/calendar');
+    expect(within(mainNav).getByRole('link', { name: 'Khiếu nại vòng 1' })).toHaveAttribute('href', '/advisor/appeals');
+    expect(within(mobileNav).queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    expect(within(mobileNav).getByRole('link', { name: 'Khiếu nại' })).toHaveAttribute('href', '/advisor/appeals');
+  });
+
+  it('[QE-219] hides the SỰ KIỆN group and /events links from pure CLASS_REPRESENTATIVE', () => {
+    setUserRoles(['CLASS_REPRESENTATIVE']);
+    renderLayout('/review');
+
+    const mainNav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+
+    expect(within(mainNav).queryByText('SỰ KIỆN')).not.toBeInTheDocument();
+    expect(within(mainNav).queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    expect(within(mainNav).getByRole('link', { name: 'Duyệt minh chứng' })).toHaveAttribute('href', '/review');
+    expect(within(mobileNav).queryByRole('link', { name: /^Sự kiện/ })).not.toBeInTheDocument();
+    expect(within(mobileNav).getByRole('link', { name: 'Duyệt' })).toHaveAttribute('href', '/review');
+  });
+
+  it.each<[UserRole[]]>([
+    [['STUDENT', 'CLASS_REPRESENTATIVE']],
+    [['CVHT', 'EVENT_OWNER']],
+  ])('[QE-219] keeps /events links visible for dual-role account %j', (roles) => {
+    setUserRoles(roles);
+    renderLayout('/events');
+
+    const mainNav = screen.getByRole('navigation', { name: 'Điều hướng chính' });
+    const mobileNav = screen.getByRole('navigation', { name: 'Điều hướng di động' });
+
+    expect(within(mainNav).getByRole('link', { name: /^Sự kiện/ })).toHaveAttribute('href', '/events');
+    expect(within(mobileNav).getByRole('link', { name: 'Sự kiện' })).toHaveAttribute('href', '/events');
   });
 });

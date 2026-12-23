@@ -241,7 +241,7 @@ interface HiddenEntryCase {
 
 const ENTRY_HIDDEN_CASES: readonly HiddenEntryCase[] = [
   { label: 'a student', roles: ['STUDENT'], status: 'PUBLISHED' },
-  { label: 'an advisor', roles: ['CVHT'], status: 'PUBLISHED' },
+  { label: 'a dual student-advisor account', roles: ['STUDENT', 'CVHT'], status: 'PUBLISHED' },
   { label: 'the owner while the event is still a draft', roles: ['EVENT_OWNER'], status: 'DRAFT' },
   { label: 'the owner after the event is cancelled', roles: ['EVENT_OWNER'], status: 'CANCELLED' },
 ];
@@ -569,6 +569,21 @@ test.describe('Event participants page (QE-218)', () => {
 
       await expect(page.getByRole('button', { name: TOGGLE_NAME })).toHaveCount(0);
     });
+  });
+
+  test('sends an advisor-only account to the unauthorized page when opening the detail page [QE-219]', async ({
+    page,
+  }) => {
+    await blockEveryApi(page);
+    await signInAs(page, ['CVHT']);
+    const eventRequests = requestsTo(page, EVENT_API_PATH);
+
+    await page.goto(DETAIL_PAGE_PATH);
+
+    await page.waitForURL((url) => url.pathname === UNAUTHORIZED_PAGE_PATH);
+    await expect(page.getByRole('heading', { name: UNAUTHORIZED_HEADING })).toBeVisible();
+    await expect(page.getByRole('button', { name: TOGGLE_NAME })).toHaveCount(0);
+    expect(eventRequests).toHaveLength(NO_REQUESTS);
   });
 
   test('sends a student to the unauthorized page without asking for participants', async ({ page }) => {
