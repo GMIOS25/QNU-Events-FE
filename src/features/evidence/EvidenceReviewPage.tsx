@@ -22,6 +22,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useToast } from '../../components/Toast';
 import { formatDateTime } from '../../lib/time';
+import { useOptionalAuth } from '../auth/AuthContext';
 import { EvidencePreviewImage } from './EvidencePreviewImage';
 import { approveEvidence, fetchReviewEvidences, rejectEvidence } from './reviewApi';
 import type { EvidenceReviewItem, EvidenceReviewStatus } from './types';
@@ -60,6 +61,17 @@ function resolveDecisionErrorMessage(error: unknown, fallback: string): { messag
       };
     }
     if (code === 'FORBIDDEN') {
+      const serverMessage = error.apiError.message?.trim();
+      if (
+        serverMessage &&
+        !/ngoài lớp/i.test(serverMessage) &&
+        serverMessage !== 'Bạn không có quyền thực hiện thao tác này.'
+      ) {
+        return {
+          code,
+          message: serverMessage,
+        };
+      }
       return {
         code,
         message: 'Hồ sơ này nằm ngoài phạm vi lớp bạn được phân công.',
@@ -82,6 +94,10 @@ function resolveDecisionErrorMessage(error: unknown, fallback: string): { messag
 export const EvidenceReviewPage: React.FC = () => {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const auth = useOptionalAuth();
+  const currentUserId = auth?.user?.id ?? null;
+  const isSelfEvidence = (item: EvidenceReviewItem) =>
+    Boolean(currentUserId && item.studentId === currentUserId);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('PENDING');
   const [eventIdFilter, setEventIdFilter] = useState<string>('');
@@ -256,9 +272,12 @@ export const EvidenceReviewPage: React.FC = () => {
   });
 
   const isMutating = approveMutation.isPending || rejectMutation.isPending;
+  const isSelectedSelfEvidence = selectedItem ? isSelfEvidence(selectedItem) : false;
+  const decisionDisabled = isMutating || isSelectedSelfEvidence;
+  const selfReviewTooltip = 'Bạn không thể tự duyệt hoặc từ chối minh chứng của chính mình.';
 
   const handleApprove = () => {
-    if (!selectedItem || isMutating) return;
+    if (!selectedItem || decisionDisabled) return;
     setActionError(null);
     setNoteFieldError(null);
 
@@ -276,7 +295,7 @@ export const EvidenceReviewPage: React.FC = () => {
 
   const handleReject = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedItem || isMutating) return;
+    if (!selectedItem || decisionDisabled) return;
     setActionError(null);
     setReasonFieldError(null);
 
@@ -512,12 +531,19 @@ export const EvidenceReviewPage: React.FC = () => {
 
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#73899B]">
                           <span>Nộp lúc: {formatDateTime(item.submittedAt)}</span>
-                          {item.isProxy && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">
-                              <Users className="w-3 h-3" aria-hidden="true" />
-                              Điểm danh hộ
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.status === 'PENDING' && isSelfEvidence(item) && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 font-medium">
+                                Của bạn
+                              </span>
+                            )}
+                            {item.isProxy && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">
+                                <Users className="w-3 h-3" aria-hidden="true" />
+                                Điểm danh hộ
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </button>
                     </li>
@@ -645,6 +671,19 @@ export const EvidenceReviewPage: React.FC = () => {
                 {/* Decision Area */}
                 {selectedItem.status === 'PENDING' ? (
                   <div className="space-y-5 pt-2 border-t border-[#DCE5EE]">
+                    {isSelectedSelfEvidence && (
+                      <div
+                        role="status"
+                        data-testid="self-review-notice"
+                        className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950 flex items-start gap-2.5"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                        <p className="font-medium">
+                          Minh chứng của chính bạn — cần BCS khác trong lớp duyệt.
+                        </p>
+                      </div>
+                    )}
+
                     {/* Approve Section */}
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
                       <div className="flex items-center justify-between gap-2">
@@ -666,7 +705,7 @@ export const EvidenceReviewPage: React.FC = () => {
                           setApproveNote(e.target.value);
                           if (noteFieldError) setNoteFieldError(null);
                         }}
-                        disabled={isMutating}
+                        disabled={decisionDisabled}
                         placeholder="Ghi chú duyệt (tùy chọn)..."
                         aria-invalid={Boolean(noteFieldError)}
                         aria-describedby={noteFieldError ? 'approve-note-error' : undefined}
@@ -682,7 +721,8 @@ export const EvidenceReviewPage: React.FC = () => {
                           type="button"
                           variant="primary"
                           loading={approveMutation.isPending}
-                          disabled={isMutating}
+                          disabled={decisionDisabled}
+                          title={isSelectedSelfEvidence ? selfReviewTooltip : undefined}
                           icon={<CheckCircle2 className="w-4 h-4" aria-hidden="true" />}
                           onClick={handleApprove}
                           className="!bg-emerald-600 hover:!bg-emerald-700"
@@ -723,7 +763,7 @@ export const EvidenceReviewPage: React.FC = () => {
                           setRejectReason(e.target.value);
                           if (reasonFieldError) setReasonFieldError(null);
                         }}
-                        disabled={isMutating}
+                        disabled={decisionDisabled}
                         placeholder="Nhập lý do từ chối bắt buộc (1–255 ký tự, sẽ hiển thị cho sinh viên)..."
                         aria-invalid={Boolean(reasonFieldError)}
                         aria-describedby={reasonFieldError ? 'reject-reason-error' : 'reject-reason-hint'}
@@ -743,7 +783,8 @@ export const EvidenceReviewPage: React.FC = () => {
                           type="submit"
                           variant="danger"
                           loading={rejectMutation.isPending}
-                          disabled={isMutating}
+                          disabled={decisionDisabled}
+                          title={isSelectedSelfEvidence ? selfReviewTooltip : undefined}
                           icon={<XCircle className="w-4 h-4" aria-hidden="true" />}
                         >
                           Từ chối minh chứng (REJECTED)
