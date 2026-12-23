@@ -8,6 +8,8 @@ import {
 } from '../features/events/EventParticipantsMonitor';
 import * as eventsApi from '../api/events';
 import { ApiErrorException } from '../api/client';
+import { formatTime } from '../lib/time';
+import monitorSource from '../features/events/EventParticipantsMonitor.tsx?raw';
 import type {
   EventParticipantItem,
   EventParticipantsPage,
@@ -67,6 +69,49 @@ const STALE_MESSAGE = 'Chưa cập nhật được';
 const LOADING_SUMMARY_TEXT = 'Đang tải số liệu…';
 const QR_PLACEHOLDER = 'Mã QR dự phòng';
 const EPOCH_LABEL = 'Cập nhật lúc 08:00';
+// Hai mốc cách nhau 45 giây và khác phút, không trùng nhãn của mốc 0 để phân biệt được trong nhãn chỉ ghi giờ và phút.
+const FIRST_ANSWER_AT = '2026-12-23T01:13:20Z';
+const LATER_ANSWER_AT = '2026-12-23T01:14:05Z';
+const UPDATE_LABEL_PREFIX = 'Cập nhật lúc';
+const EFFECT_START = 'useEffect(() => {';
+// Effect kết thúc bằng `}, [deps]);` nên dấu đóng luôn là `]);` dù danh sách deps rỗng hay không.
+const EFFECT_END = ']);';
+const SETTER_CALL = 'setLastLoaded(';
+// Một khai báo không có dấu `(` nên chuỗi `setLastLoaded(` chỉ xuất hiện ở lời gọi: có một lời gọi thì chuỗi bị cắt thành hai phần.
+const PARTS_AROUND_ONE_CALL = 2;
+const updateLabelAt = (instant: string): string =>
+  `${UPDATE_LABEL_PREFIX} ${formatTime(new Date(instant))}`;
+const isUpdateLabel = (content: string): boolean => content.startsWith(UPDATE_LABEL_PREFIX);
+
+const updateLabelText = (container: HTMLElement): string | undefined =>
+  [...container.querySelectorAll('p')]
+    .map((paragraph) => paragraph.textContent ?? '')
+    .find(isUpdateLabel);
+
+// Ghi lại mọi nhãn "Cập nhật lúc …" từng xuất hiện, kể cả nhãn chỉ hiện trong một lần commit rồi bị thay.
+// Nhãn bị thay lấy từ bản ghi của MutationObserver nên không phụ thuộc hai lần commit có bị gộp trong một lượt báo hay không.
+function watchUpdateLabels(container: HTMLElement): string[] {
+  const shown: string[] = [];
+  const remember = (label: string): void => {
+    if (shown[shown.length - 1] !== label) shown.push(label);
+  };
+  const record = (mutations: MutationRecord[]): void => {
+    mutations.forEach((mutation) => {
+      if (typeof mutation.oldValue === 'string' && isUpdateLabel(mutation.oldValue)) {
+        remember(mutation.oldValue);
+      }
+    });
+    const current = updateLabelText(container);
+    if (current !== undefined) remember(current);
+  };
+  new MutationObserver(record).observe(container, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    characterDataOldValue: true,
+  });
+  return shown;
+}
 
 function participant(overrides: Partial<EventParticipantItem> = {}): EventParticipantItem {
   return {
@@ -654,5 +699,56 @@ describe('EventParticipantsMonitor: errors and live refresh', () => {
     await advance(PARTICIPANTS_REFRESH_INTERVAL_MS * POLLS_TO_SKIP);
 
     expect(fetchSpy).toHaveBeenCalledTimes(CALLS_AFTER_LOAD);
+  });
+});
+
+// QE-221 / BUG-FE-04: lần hỏi thành công gần nhất được ghi nhớ trong effect; các test dưới đây chặn tái diễn lỗi và chốt hành vi phải giữ.
+describe('EventParticipantsMonitor: remembered last successful answer', () => {
+  // Lỗi BUG-FE-04 không có biểu hiện bên ngoài nên test này đọc thẳng mã nguồn để chặn tái diễn.
+  it('remembers the last successful answer in an effect instead of changing state while rendering', () => {
+    const callAt = monitorSource.indexOf(SETTER_CALL);
+    const effectAt = monitorSource.lastIndexOf(EFFECT_START, callAt);
+
+    // Cả module chỉ có đúng một lời gọi; effect mở ngay trước lời gọi phải chưa đóng ở khoảng giữa hai chỗ.
+    expect(monitorSource.split(SETTER_CALL)).toHaveLength(PARTS_AROUND_ONE_CALL);
+    expect(effectAt).toBeGreaterThan(-1);
+    expect(monitorSource.slice(effectAt, callAt)).not.toContain(EFFECT_END);
+  });
+
+  it('shows the time of the first answer straight away, without first showing the placeholder time', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIRST_ANSWER_AT));
+    vi.spyOn(eventsApi, 'fetchEventParticipants').mockResolvedValue(singlePersonPage);
+
+    const view = renderMonitor();
+    const labelsShown = watchUpdateLabels(view.container);
+    await settle();
+
+    expect(labelsShown).toEqual([updateLabelAt(FIRST_ANSWER_AT)]);
+  });
+
+  it('keeps the time of the latest answer while another page is loading, even when the numbers did not change', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(FIRST_ANSWER_AT));
+    // Mỗi lần hỏi trả đúng cùng một đối tượng nên thư viện giữ nguyên tham chiếu dữ liệu dù đã có lần hỏi mới.
+    const unchangedPage = pageOf([participant()], {
+      totalPages: TOTAL_PAGES,
+      totalElements: TOTAL_ELEMENTS,
+    });
+    const fetchSpy = vi.spyOn(eventsApi, 'fetchEventParticipants').mockResolvedValue(unchangedPage);
+
+    renderMonitor();
+    await settle();
+    vi.setSystemTime(new Date(LATER_ANSWER_AT));
+    await advance(PARTICIPANTS_REFRESH_INTERVAL_MS);
+    expect(fetchSpy).toHaveBeenCalledTimes(CALLS_AFTER_ONE_POLL);
+    fireEvent.click(toggle());
+    await settle();
+    fetchSpy.mockImplementationOnce(() => new Promise<EventParticipantsPage>(() => {}));
+
+    fireEvent.click(screen.getByRole('button', { name: NEXT_PAGE_NAME }));
+    await settle();
+
+    expect(screen.getByText(isUpdateLabel)).toHaveTextContent(updateLabelAt(LATER_ANSWER_AT));
   });
 });
