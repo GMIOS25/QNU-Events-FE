@@ -555,6 +555,78 @@ describe('OrganizationCatalogImportTab (QE-104)', () => {
     expect(alert).toHaveTextContent('Tệp thiếu cột bắt buộc: DepartmentCode, DepartmentName.');
     expect(alert).toHaveTextContent('Mã lỗi: FILE_MISSING_REQUIRED_COLUMNS');
   });
+
+  it('invalidates stale Dry Run preview when importMode or allowHierarchyChange changes [QE-220]', async () => {
+    const initialPreview = makeCatalogReport({
+      entityType: 'SPECIALIZATION',
+      fileName: 'nganh.csv',
+      dryRun: true,
+    });
+    const updatedPreview = { ...initialPreview, importMode: 'CREATE_ONLY' as const };
+    const commitReport = { ...updatedPreview, dryRun: false };
+    vi.mocked(importsApi.uploadCatalogImport)
+      .mockResolvedValueOnce(initialPreview)
+      .mockResolvedValueOnce(updatedPreview)
+      .mockResolvedValueOnce(commitReport);
+
+    renderStandalonePage();
+
+    fireEvent.click(screen.getByTestId('catalog-step-specializations'));
+    const file = new File(['SpecializationCode,SpecializationName\n105,CNTT\n'], 'nganh.csv', {
+      type: 'text/csv',
+    });
+    selectCatalogFile(file);
+
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra & Xem trước/ }));
+    expect(await screen.findByTestId('import-report-panel')).toBeInTheDocument();
+
+    const commitBtn = screen.getByRole('button', { name: 'Xác nhận nhập dữ liệu' });
+    expect(commitBtn).toBeEnabled();
+    expect(screen.queryByTestId('catalog-stale-preview-notice')).not.toBeInTheDocument();
+
+    // Changing importMode marks preview stale and disables Commit
+    const modeSelect = screen.getByLabelText(/Chế độ xử lý bản ghi trùng/);
+    fireEvent.change(modeSelect, { target: { value: 'CREATE_ONLY' } });
+    expect(screen.getByTestId('catalog-stale-preview-notice')).toBeInTheDocument();
+    expect(commitBtn).toBeDisabled();
+
+    // Reverting importMode restores valid preview
+    fireEvent.change(modeSelect, { target: { value: 'UPSERT' } });
+    expect(screen.queryByTestId('catalog-stale-preview-notice')).not.toBeInTheDocument();
+    expect(commitBtn).toBeEnabled();
+
+    // Changing both importMode and allowHierarchyChange keeps Commit disabled until re-preview
+    fireEvent.change(modeSelect, { target: { value: 'CREATE_ONLY' } });
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /Cho phép điều chỉnh Khoa quản lý của Ngành/ })
+    );
+    expect(screen.getByTestId('catalog-stale-preview-notice')).toBeInTheDocument();
+    expect(commitBtn).toBeDisabled();
+
+    // Re-running Dry Run clears stale notice and commits with updated options
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra & Xem trước/ }));
+    await waitFor(() =>
+      expect(importsApi.uploadCatalogImport).toHaveBeenNthCalledWith(2, 'specializations', file, {
+        importMode: 'CREATE_ONLY',
+        dryRun: true,
+        allowHierarchyChange: true,
+      })
+    );
+    expect(screen.queryByTestId('catalog-stale-preview-notice')).not.toBeInTheDocument();
+    expect(commitBtn).toBeEnabled();
+
+    fireEvent.click(commitBtn);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tiếp tục nhập' }));
+
+    await waitFor(() =>
+      expect(importsApi.uploadCatalogImport).toHaveBeenNthCalledWith(3, 'specializations', file, {
+        importMode: 'CREATE_ONLY',
+        dryRun: false,
+        allowHierarchyChange: true,
+      })
+    );
+  });
 });
 
 describe('StudentImportTab (QE-62)', () => {
