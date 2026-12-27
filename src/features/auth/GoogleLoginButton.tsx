@@ -5,6 +5,24 @@ interface GoogleCredentialResponse {
   credential?: string;
 }
 
+interface GoogleButtonConfiguration {
+  type?: 'standard' | 'icon';
+  theme?: 'outline' | 'filled_blue' | 'filled_black';
+  size?: 'large' | 'medium' | 'small';
+  text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+  shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+  logo_alignment?: 'left' | 'center';
+  width?: number;
+  locale?: string;
+}
+
+interface GooglePromptMomentNotification {
+  isNotDisplayed?: () => boolean;
+  getNotDisplayedReason?: () => string;
+  isSkippedMoment?: () => boolean;
+  getSkippedReason?: () => string;
+}
+
 interface GoogleIdentityApi {
   accounts?: {
     id?: {
@@ -13,7 +31,8 @@ interface GoogleIdentityApi {
         callback: (response: GoogleCredentialResponse) => void;
         ux_mode?: 'popup' | 'redirect';
       }) => void;
-      prompt: () => void;
+      renderButton?: (parent: HTMLElement, options: GoogleButtonConfiguration) => void;
+      prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
     };
   };
 }
@@ -66,18 +85,31 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
   const effectiveClientId = (clientId ?? import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
   const isConfigured = effectiveClientId.length > 0;
   const [sdkReady, setSdkReady] = useState<boolean>(() => Boolean(window.google?.accounts?.id));
+  const [officialButtonRendered, setOfficialButtonRendered] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const buttonContainerRef = useRef<HTMLDivElement | null>(null);
   const onCredentialRef = useRef(onCredential);
+  const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onCredentialRef.current = onCredential;
   }, [onCredential]);
 
   useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
+  useEffect(() => {
     if (!isConfigured) return;
 
+    let disposed = false;
+    const container = buttonContainerRef.current;
+
     const initGis = () => {
+      if (disposed) return false;
       const idApi = window.google?.accounts?.id;
       if (!idApi) return false;
+
       idApi.initialize({
         client_id: effectiveClientId,
         ux_mode: 'popup',
@@ -85,16 +117,46 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
           if (response?.credential) {
             void onCredentialRef.current(response.credential);
           } else {
-            onError?.('Không nhận được mã xác thực từ Google.');
+            onErrorRef.current?.('Không nhận được mã xác thực từ Google.');
           }
         },
       });
-      setSdkReady(true);
+
+      const target = buttonContainerRef.current;
+      if (typeof idApi.renderButton === 'function' && target) {
+        target.innerHTML = '';
+        const measured = wrapperRef.current?.getBoundingClientRect().width ?? 0;
+        const width = measured >= 200 ? Math.min(Math.round(measured), 400) : 360;
+        idApi.renderButton(target, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: 'continue_with',
+          shape: 'rectangular',
+          logo_alignment: 'center',
+          locale: 'vi',
+          width,
+        });
+        if (!disposed) {
+          setOfficialButtonRendered(true);
+        }
+      } else if (!disposed) {
+        setOfficialButtonRendered(false);
+      }
+
+      if (!disposed) {
+        setSdkReady(true);
+      }
       return true;
     };
 
     if (initGis()) {
-      return;
+      return () => {
+        disposed = true;
+        if (container) {
+          container.innerHTML = '';
+        }
+      };
     }
 
     let script = document.getElementById(GIS_SCRIPT_ID) as HTMLScriptElement | null;
@@ -111,41 +173,77 @@ export const GoogleLoginButton: React.FC<GoogleLoginButtonProps> = ({
       initGis();
     };
     const handleScriptError = () => {
-      onError?.('Không thể tải thư viện xác thực Google. Vui lòng kiểm tra kết nối mạng.');
+      if (!disposed) {
+        onErrorRef.current?.('Không thể tải thư viện xác thực Google. Vui lòng kiểm tra kết nối mạng.');
+      }
     };
 
     script.addEventListener('load', handleLoad);
     script.addEventListener('error', handleScriptError);
     return () => {
+      disposed = true;
       script?.removeEventListener('load', handleLoad);
       script?.removeEventListener('error', handleScriptError);
+      if (container) {
+        container.innerHTML = '';
+      }
     };
-  }, [effectiveClientId, isConfigured, onError]);
+  }, [effectiveClientId, isConfigured]);
 
   const handleClick = () => {
     if (!isConfigured) return;
     const idApi = window.google?.accounts?.id;
     if (!idApi) {
-      onError?.('Dịch vụ Google Identity chưa sẵn sàng. Vui lòng thử lại sau giây lát.');
+      onErrorRef.current?.('Dịch vụ Google Identity chưa sẵn sàng. Vui lòng thử lại sau giây lát.');
       return;
     }
-    idApi.prompt();
+    idApi.prompt((notification) => {
+      if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+        onErrorRef.current?.(
+          'Không thể mở hộp chọn tài khoản Google. Vui lòng thử lại hoặc kiểm tra cài đặt trình duyệt.'
+        );
+      }
+    });
   };
 
   return (
-    <div className="space-y-1.5">
-      <Button
-        type="button"
-        variant="outline"
-        disabled={disabled || !isConfigured}
-        loading={loading}
-        onClick={handleClick}
-        aria-describedby="google-qnu-domain-note"
-        icon={<GoogleIcon />}
-        className="w-full !border-[#DCE5EE] !text-[#25435E] hover:!bg-[#F3F8FC] hover:!border-[#0789B7]/40 font-semibold"
-      >
-        Tiếp tục với Google (Email QNU)
-      </Button>
+    <div ref={wrapperRef} data-testid="google-login-section" className="space-y-1.5">
+      {isConfigured && (
+        <div
+          className={`${
+            officialButtonRendered ? 'min-h-[44px] flex justify-center' : 'h-0 overflow-hidden'
+          } ${disabled || loading ? 'pointer-events-none opacity-60' : ''}`}
+          aria-disabled={disabled || loading || undefined}
+        >
+          <div
+            ref={buttonContainerRef}
+            data-testid="google-signin-button"
+            className="w-full flex justify-center"
+          />
+        </div>
+      )}
+
+      {(!isConfigured || !officialButtonRendered) && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={disabled || !isConfigured}
+          loading={loading}
+          onClick={handleClick}
+          aria-describedby="google-qnu-domain-note"
+          icon={<GoogleIcon />}
+          className="w-full !border-[#DCE5EE] !text-[#25435E] hover:!bg-[#F3F8FC] hover:!border-[#0789B7]/40 font-semibold"
+        >
+          Tiếp tục với Google (Email QNU)
+        </Button>
+      )}
+
+      {isConfigured && officialButtonRendered && loading && (
+        <p role="status" className="text-xs text-center font-medium text-[#0789B7]">
+          Đang xác thực tài khoản Google QNU...
+        </p>
+      )}
+
       <p id="google-qnu-domain-note" className="text-[11px] text-center text-[#73899B]">
         {isConfigured
           ? sdkReady
