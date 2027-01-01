@@ -2,6 +2,11 @@ import { apiClient, apiClientBlob } from '../../api/client';
 import type { Page } from '../events/types';
 import type { EvidenceReviewItem, EvidenceReviewQueryParams } from './types';
 
+export interface ReviewEventOption {
+  id: string;
+  title: string;
+}
+
 export async function fetchReviewEvidences(
   params?: EvidenceReviewQueryParams
 ): Promise<Page<EvidenceReviewItem>> {
@@ -13,6 +18,10 @@ export async function fetchReviewEvidences(
 
   const qs = query.toString();
   return apiClient<Page<EvidenceReviewItem>>(`/api/v1/review/evidences${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchReviewEvidenceEvents(): Promise<ReviewEventOption[]> {
+  return apiClient<ReviewEventOption[]>('/api/v1/review/evidences/events');
 }
 
 export async function approveEvidence(

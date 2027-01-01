@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Download, RefreshCw, Users, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, RefreshCw, Users, X } from 'lucide-react';
 import { fetchEventParticipants } from '../../api/events';
 import { ApiErrorException } from '../../api/client';
 import { Button } from '../../components/Button';
@@ -222,6 +222,53 @@ const SummaryStatus: React.FC<SummaryStatusProps> = ({ data, error, updatedAt, o
   return <p className="animate-pulse text-sm text-slate-400">Đang tải số liệu…</p>;
 };
 
+const SUSPICIOUS_REASON_LABELS: Readonly<Record<string, string>> = {
+  LOW_GPS_ACCURACY: 'Độ chính xác GPS thấp (LOW_GPS_ACCURACY)',
+};
+
+function formatMeters(value: number): string {
+  return Number.isInteger(value) ? `${value} m` : `${value.toFixed(1)} m`;
+}
+
+function formatSuspiciousReason(reason: string | null | undefined): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  return SUSPICIOUS_REASON_LABELS[trimmed] ?? trimmed;
+}
+
+const GpsSuspiciousNotice: React.FC<{ readonly person: EventParticipantItem }> = ({ person }) => {
+  const metrics: string[] = [];
+  if (typeof person.checkinDistanceMeters === 'number' && Number.isFinite(person.checkinDistanceMeters)) {
+    metrics.push(`Khoảng cách: ${formatMeters(person.checkinDistanceMeters)}`);
+  }
+  if (typeof person.gpsAccuracyMeters === 'number' && Number.isFinite(person.gpsAccuracyMeters)) {
+    metrics.push(`Độ chính xác GPS: ${formatMeters(person.gpsAccuracyMeters)}`);
+  }
+  const reasonText = formatSuspiciousReason(person.suspiciousReason);
+
+  return (
+    <div
+      data-testid="gps-suspicious-warning"
+      className="mt-1.5 max-w-[240px] rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-900 whitespace-normal break-words"
+    >
+      <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+        <span>Vị trí cần kiểm tra</span>
+      </span>
+      {metrics.length > 0 && (
+        <span className="block text-[11px] leading-snug text-amber-900 mt-0.5">
+          {metrics.join(` ${DETAIL_SEPARATOR} `)}
+        </span>
+      )}
+      {reasonText && (
+        <span className="block text-[11px] leading-snug text-amber-800 mt-0.5">
+          Lý do: {reasonText}
+        </span>
+      )}
+    </div>
+  );
+};
+
 // MSSV và lớp nằm dưới tên để bảng vừa một panel hẹp; thiếu cả hai thì chỉ còn dấu gạch.
 function studentDetailsOf(person: EventParticipantItem): string {
   const details = [person.studentCode, person.className].filter((detail): detail is string => Boolean(detail));
@@ -240,14 +287,15 @@ const RosterRow: React.FC<{ readonly person: EventParticipantItem }> = ({ person
         <span className="block text-xs text-slate-500">Thứ tự chờ: {person.waitOrder}</span>
       )}
     </td>
-    <td className="whitespace-nowrap px-3 py-2 align-top">
+    <td className="px-3 py-2 align-top">
       <StatusBadge status={person.attendanceStatus} />
       {person.attendanceMethod && person.attendanceAt && (
-        <span className="block text-xs text-slate-500">
+        <span className="block whitespace-nowrap text-xs text-slate-500">
           {ATTENDANCE_METHOD_LABELS[person.attendanceMethod]} {DETAIL_SEPARATOR}{' '}
           {formatTime(person.attendanceAt)}
         </span>
       )}
+      {person.suspiciousFlag === true && <GpsSuspiciousNotice person={person} />}
     </td>
   </tr>
 );

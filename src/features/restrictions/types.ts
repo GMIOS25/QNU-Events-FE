@@ -1,5 +1,13 @@
 export type RestrictionStatus = 'ACTIVE' | 'PAUSED' | 'LIFTED' | 'EXPIRED';
 
+export type OwnerRestrictionStatusFilter =
+  | 'ACTIVE_OR_PAUSED'
+  | 'ALL'
+  | 'ACTIVE'
+  | 'PAUSED'
+  | 'LIFTED'
+  | 'EXPIRED';
+
 export interface StudentRestrictionDto {
   id: string;
   studentId: string;
@@ -12,6 +20,30 @@ export interface StudentRestrictionDto {
   liftedReason?: string | null;
   liftedAt?: string | null;
   createdAt: string;
+}
+
+export interface OwnerRestrictionItem {
+  id: string;
+  studentId: string;
+  studentCode: string | null;
+  studentFullName: string;
+  className: string | null;
+  sourceEventId: string;
+  sourceEventTitle: string;
+  bannedUntil: string;
+  status: RestrictionStatus;
+  pausedByAppealId: string | null;
+  liftedBy: string | null;
+  liftedReason: string | null;
+  liftedAt: string | null;
+  createdAt: string;
+}
+
+export interface OwnerRestrictionsQuery {
+  status?: OwnerRestrictionStatusFilter;
+  q?: string;
+  page?: number;
+  size?: number;
 }
 
 export interface LiftRestrictionRequest {

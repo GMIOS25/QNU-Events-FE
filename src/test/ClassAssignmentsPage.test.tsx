@@ -11,6 +11,7 @@ import type { OrgClass, Page } from '../features/events/types';
 
 vi.mock('../api/admin', () => ({
   assignClass: vi.fn(),
+  fetchAdminUsers: vi.fn(),
   fetchClassAssignments: vi.fn(),
   revokeClassAssignment: vi.fn(),
 }));
@@ -259,6 +260,29 @@ describe('ClassAssignmentsPage component', () => {
   });
 
   it('refreshes the list after a successful assignment from the form', async () => {
+    vi.mocked(adminApi.fetchAdminUsers).mockResolvedValue({
+      content: [
+        {
+          id: CVHT01_ID,
+          loginId: 'cvht01',
+          fullName: 'Nguyễn Cố Vấn 01',
+          studentCode: null,
+          email: 'cvht01@qnu.edu.vn',
+          classId: null,
+          className: null,
+          roles: ['CVHT'],
+          status: 'ACTIVE',
+          unitId: null,
+          unitName: null,
+          updatedAt: '2026-12-05T08:00:00Z',
+          lastChange: null,
+        },
+      ],
+      totalElements: 1,
+      totalPages: 1,
+      size: 10,
+      number: 0,
+    });
     vi.mocked(adminApi.assignClass).mockResolvedValue({
       id: 'asg-3',
       userId: CVHT01_ID,
@@ -268,13 +292,16 @@ describe('ClassAssignmentsPage component', () => {
     renderPage();
     await screen.findByText('ac4b5dbe…');
 
-    fireEvent.change(screen.getByRole('textbox', { name: /Mã người dùng/i }), {
-      target: { value: CVHT01_ID },
+    fireEvent.change(screen.getByRole('searchbox', { name: /Người dùng/i }), {
+      target: { value: 'cvht01' },
     });
+    fireEvent.click(await screen.findByRole('option', { name: /Nguyễn Cố Vấn 01/i }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Lớp' }), { target: { value: 'cls-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gán' }));
 
-    await waitFor(() => expect(adminApi.assignClass).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(adminApi.assignClass).toHaveBeenCalledWith('BCS', { userId: CVHT01_ID, classId: 'cls-1' })
+    );
     await waitFor(() => expect(adminApi.fetchClassAssignments).toHaveBeenCalledTimes(2));
   });
 
