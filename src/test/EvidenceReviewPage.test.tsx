@@ -9,10 +9,11 @@ import { ApiErrorException } from '../api/client';
 import * as reviewApi from '../features/evidence/reviewApi';
 import * as eventsApi from '../api/events';
 import type { EvidenceReviewItem } from '../features/evidence/types';
-import type { Page, EventSummary } from '../features/events/types';
+import type { Page } from '../features/events/types';
 
 vi.mock('../features/evidence/reviewApi', () => ({
   fetchReviewEvidences: vi.fn(),
+  fetchReviewEvidenceEvents: vi.fn(),
   approveEvidence: vi.fn(),
   rejectEvidence: vi.fn(),
   fetchEvidenceFileBlob: vi.fn(),
@@ -118,25 +119,12 @@ describe('EvidenceReviewPage (QE-43 / QE-150)', () => {
       createObjectURL: createObjectURLMock,
       revokeObjectURL: revokeObjectURLMock,
     });
-    vi.mocked(eventsApi.fetchEvents).mockResolvedValue(
-      makePage<EventSummary>([
-        {
-          id: 'evt-1',
-          title: 'Hội thảo Khoa học 2026',
-          location: 'Hội trường A',
-          activityType: 'Hội thảo khoa học',
-          activityPoints: 5,
-          startAt: '2026-12-06T01:00:00Z',
-          endAt: '2026-12-06T03:00:00Z',
-          registrationOpen: true,
-          attendanceOpen: true,
-          quotaTotal: 100,
-          registeredCount: 20,
-          remainingQuota: 80,
-          status: 'PUBLISHED',
-        },
-      ])
-    );
+    vi.mocked(reviewApi.fetchReviewEvidenceEvents).mockResolvedValue([
+      {
+        id: 'evt-1',
+        title: 'Hội thảo Khoa học 2026',
+      },
+    ]);
     vi.mocked(reviewApi.fetchEvidenceFileBlob).mockResolvedValue(
       new Blob(['mock-jpeg'], { type: 'image/jpeg' })
     );
@@ -407,8 +395,8 @@ describe('EvidenceReviewPage (QE-43 / QE-150)', () => {
     expect(screen.getByText(/đã được người khác xử lý trước đó/i)).toBeInTheDocument();
   });
 
-  it('11. Dropdown lọc sự kiện vẫn hiện sự kiện trích từ reviewPage.content ngay cả khi fetchEvents trả rỗng', async () => {
-    vi.mocked(eventsApi.fetchEvents).mockResolvedValue(makePage<EventSummary>([]));
+  it('11. Dropdown lọc sự kiện vẫn hiện sự kiện trích từ reviewPage.content ngay cả khi fetchReviewEvidenceEvents trả rỗng', async () => {
+    vi.mocked(reviewApi.fetchReviewEvidenceEvents).mockResolvedValue([]);
     const bcsAssignedClassItem: EvidenceReviewItem = {
       ...pendingSelfItem,
       eventId: 'evt-bcs-only',
@@ -429,6 +417,36 @@ describe('EvidenceReviewPage (QE-43 / QE-150)', () => {
     await waitFor(() => {
       expect(reviewApi.fetchReviewEvidences).toHaveBeenLastCalledWith({
         eventId: 'evt-bcs-only',
+        status: 'PENDING',
+        page: 0,
+        size: 20,
+      });
+    });
+  });
+
+  it('16. [QE-226] Tải danh sách sự kiện lọc qua fetchReviewEvidenceEvents và tuyệt đối không gọi GET /api/v1/events (tránh 403 cho BCS thuần)', async () => {
+    vi.mocked(reviewApi.fetchReviewEvidenceEvents).mockResolvedValue([
+      { id: 'evt-1', title: 'Hội thảo Khoa học 2026' },
+      { id: 'evt-2', title: 'Ngày hội Việc làm QNU' },
+    ]);
+    vi.mocked(reviewApi.fetchReviewEvidences).mockResolvedValue(makePage([pendingSelfItem]));
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'Ngày hội Việc làm QNU' })).toBeInTheDocument();
+    });
+
+    expect(reviewApi.fetchReviewEvidenceEvents).toHaveBeenCalledTimes(1);
+    expect(eventsApi.fetchEvents).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText(/Lọc theo sự kiện/i), {
+      target: { value: 'evt-2' },
+    });
+
+    await waitFor(() => {
+      expect(reviewApi.fetchReviewEvidences).toHaveBeenLastCalledWith({
+        eventId: 'evt-2',
         status: 'PENDING',
         page: 0,
         size: 20,

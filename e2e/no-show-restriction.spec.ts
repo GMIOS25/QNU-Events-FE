@@ -336,6 +336,7 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
   }) => {
     await seedSession(page, OWNER);
     let capturedBody: Record<string, unknown> | null = null;
+    let lifted = false;
 
     await page.route('**/api/v1/me/notifications*', (route) =>
       route.fulfill({
@@ -366,8 +367,32 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
       })
     );
 
+    await page.route('**/api/v1/owner/restrictions*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          content: lifted
+            ? []
+            : [
+                {
+                  ...makeRestrictionDto('ACTIVE'),
+                  studentCode: '4901040001',
+                  studentFullName: STUDENT.fullName,
+                  className: 'K49CNTT1',
+                },
+              ],
+          totalElements: lifted ? 0 : 1,
+          totalPages: lifted ? 0 : 1,
+          size: 20,
+          number: 0,
+        }),
+      })
+    );
+
     await page.route(`**/api/v1/restrictions/${RESTRICTION_ID}/lift`, async (route) => {
       capturedBody = route.request().postDataJSON() as Record<string, unknown>;
+      lifted = true;
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -391,9 +416,13 @@ test.describe('7-day No-show restriction & owner lift UI [QE-14]', () => {
     await page.getByRole('link', { name: 'Gỡ chế tài no-show' }).click();
     await expect(page).toHaveURL(/\/owner\/restrictions/);
 
-    await page.getByLabel(/Mã chế tài/).fill(RESTRICTION_ID);
-    await page.getByLabel(/Lý do gỡ chế tài/).fill('Sinh viên đã bổ sung minh chứng hợp lệ.');
-    await page.getByRole('button', { name: 'Gỡ chế tài' }).click();
+    const row = page.getByRole('row').filter({ hasText: STUDENT.fullName });
+    await expect(row).toBeVisible();
+    await row.getByRole('button', { name: 'Gỡ chế tài' }).click();
+
+    const liftForm = page.getByRole('form', { name: 'Biểu mẫu gỡ chế tài' });
+    await liftForm.getByLabel(/Lý do gỡ chế tài/).fill('Sinh viên đã bổ sung minh chứng hợp lệ.');
+    await liftForm.getByRole('button', { name: 'Gỡ chế tài' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();

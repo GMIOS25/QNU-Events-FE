@@ -1,18 +1,59 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { OwnerRestrictionLiftPage } from '../features/restrictions/OwnerRestrictionLiftPage';
 import * as restrictionsApi from '../api/restrictions';
 import { ApiErrorException } from '../api/client';
-import type { StudentRestrictionDto } from '../features/restrictions/types';
+import type { Page } from '../features/events/types';
+import type {
+  OwnerRestrictionItem,
+  StudentRestrictionDto,
+} from '../features/restrictions/types';
 
 vi.mock('../api/restrictions', () => ({
+  fetchOwnerRestrictions: vi.fn(),
   liftRestriction: vi.fn(),
 }));
 
 const VALID_ID = '11111111-2222-3333-4444-555555555555';
 const VALID_ID_2 = '22222222-2222-3333-4444-555555555555';
+
+function makeOwnerItem(
+  overrides: Partial<OwnerRestrictionItem> = {}
+): OwnerRestrictionItem {
+  return {
+    id: VALID_ID,
+    studentId: 'std-1',
+    studentCode: '4901040001',
+    studentFullName: 'Nguyễn Minh Quân',
+    className: 'K49CNTT1',
+    sourceEventId: 'evt-source-1',
+    sourceEventTitle: 'Hội thảo Trí tuệ Nhân tạo',
+    bannedUntil: '2026-12-23T12:00:00Z',
+    status: 'ACTIVE',
+    pausedByAppealId: null,
+    liftedBy: null,
+    liftedReason: null,
+    liftedAt: null,
+    createdAt: '2026-12-16T10:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeOwnerPage(
+  content: OwnerRestrictionItem[],
+  overrides: Partial<Page<OwnerRestrictionItem>> = {}
+): Page<OwnerRestrictionItem> {
+  return {
+    content,
+    totalElements: content.length,
+    totalPages: content.length > 0 ? 1 : 0,
+    size: 20,
+    number: 0,
+    ...overrides,
+  };
+}
 
 function makeDto(overrides: Partial<StudentRestrictionDto> = {}): StudentRestrictionDto {
   return {
@@ -48,14 +89,120 @@ function renderLiftPage(initialEntry = '/owner/restrictions') {
   );
 }
 
-describe('OwnerRestrictionLiftPage [QE-14]', () => {
+describe('OwnerRestrictionLiftPage [QE-14 / QE-226]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(restrictionsApi.fetchOwnerRestrictions).mockReset();
+    vi.mocked(restrictionsApi.fetchOwnerRestrictions).mockResolvedValue(makeOwnerPage([]));
     vi.mocked(restrictionsApi.liftRestriction).mockReset();
   });
 
-  it('validates restriction UUID and trimmed reason before opening confirmation dialog', async () => {
+  it('loads owner restrictions with default ACTIVE_OR_PAUSED, supports filters/search and 1-click lift selection [QE-226]', async () => {
+    const activeItem = makeOwnerItem();
+    const liftedItem = makeOwnerItem({
+      id: VALID_ID_2,
+      studentId: 'std-2',
+      studentCode: '4901040002',
+      studentFullName: 'Trần Thu Hà',
+      sourceEventId: 'evt-source-2',
+      sourceEventTitle: 'Workshop Bảo mật',
+      status: 'LIFTED',
+      liftedReason: 'Đã bổ sung minh chứng',
+      liftedAt: '2026-12-17T08:00:00Z',
+    });
+
+    vi.mocked(restrictionsApi.fetchOwnerRestrictions).mockImplementation(async (params) => {
+      if (params?.status === 'LIFTED') {
+        return makeOwnerPage([liftedItem]);
+      }
+      if (params?.status === 'ALL') {
+        return makeOwnerPage([activeItem, liftedItem]);
+      }
+      return makeOwnerPage([activeItem]);
+    });
+    vi.mocked(restrictionsApi.liftRestriction).mockResolvedValueOnce(makeDto());
+
     renderLiftPage();
+
+    await waitFor(() =>
+      expect(restrictionsApi.fetchOwnerRestrictions).toHaveBeenCalledWith({
+        status: 'ACTIVE_OR_PAUSED',
+        q: undefined,
+        page: 0,
+        size: 20,
+      })
+    );
+
+    expect(await screen.findByText('Nguyễn Minh Quân')).toBeInTheDocument();
+    expect(screen.getByText(/4901040001/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Hội thảo Trí tuệ Nhân tạo' })).toHaveAttribute(
+      'href',
+      '/events/evt-source-1'
+    );
+
+    // Manual UUID input is collapsed by default
+    const manualToggle = screen.getByRole('button', { name: /Nhập mã chế tài thủ công/i });
+    expect(manualToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByLabelText(/Mã chế tài/)).not.toBeInTheDocument();
+
+    // Filter by status ALL shows both ACTIVE (liftable) and LIFTED (non-liftable)
+    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả' }));
+    await waitFor(() =>
+      expect(restrictionsApi.fetchOwnerRestrictions).toHaveBeenLastCalledWith({
+        status: 'ALL',
+        q: undefined,
+        page: 0,
+        size: 20,
+      })
+    );
+    expect(await screen.findByText('Trần Thu Hà')).toBeInTheDocument();
+
+    // Search by keyword sends debounced q and resets to page 0
+    fireEvent.change(screen.getByRole('searchbox', { name: /Tìm theo MSSV, họ tên hoặc sự kiện/i }), {
+      target: { value: '4901040001' },
+    });
+    await waitFor(() =>
+      expect(restrictionsApi.fetchOwnerRestrictions).toHaveBeenLastCalledWith({
+        status: 'ALL',
+        q: '4901040001',
+        page: 0,
+        size: 20,
+      })
+    );
+
+    // 1-click "Gỡ chế tài" selects row into the lift form without typing UUID
+    const studentRow = screen.getByText('Nguyễn Minh Quân').closest('tr')!;
+    fireEvent.click(within(studentRow).getByRole('button', { name: 'Gỡ chế tài' }));
+
+    const form = await screen.findByRole('form', { name: 'Biểu mẫu gỡ chế tài' });
+    expect(within(form).getByText('Nguyễn Minh Quân')).toBeInTheDocument();
+    expect(within(form).getByText(VALID_ID)).toBeInTheDocument();
+
+    fireEvent.change(within(form).getByLabelText(/Lý do gỡ chế tài/), {
+      target: { value: 'Sinh viên có lý do chính đáng.' },
+    });
+    fireEvent.click(within(form).getByRole('button', { name: 'Gỡ chế tài' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Nguyễn Minh Quân');
+    expect(dialog).toHaveTextContent(VALID_ID);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gỡ' }));
+
+    await waitFor(() =>
+      expect(restrictionsApi.liftRestriction).toHaveBeenCalledWith(VALID_ID, {
+        reason: 'Sinh viên có lý do chính đáng.',
+      })
+    );
+    expect(await screen.findByTestId('lift-success-card')).toHaveTextContent('Đã gỡ chế tài');
+  });
+
+  it('validates restriction UUID and trimmed reason via collapsed manual toggle before opening confirmation dialog', async () => {
+    renderLiftPage();
+
+    const manualToggle = screen.getByRole('button', { name: /Nhập mã chế tài thủ công/i });
+    expect(manualToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(manualToggle);
+    expect(manualToggle).toHaveAttribute('aria-expanded', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: 'Gỡ chế tài' }));
     expect(await screen.findByText('Vui lòng nhập mã chế tài cần gỡ.')).toBeInTheDocument();
@@ -72,7 +219,7 @@ describe('OwnerRestrictionLiftPage [QE-14]', () => {
     expect(restrictionsApi.liftRestriction).not.toHaveBeenCalled();
   });
 
-  it('confirms lift via ConfirmDialog, displays LIFTED summary card, clears inputs, and tracks session history', async () => {
+  it('preserves ?id= deep-link, confirms lift via ConfirmDialog, displays LIFTED summary card, clears inputs, and tracks session history', async () => {
     vi.mocked(restrictionsApi.liftRestriction)
       .mockResolvedValueOnce(makeDto())
       .mockResolvedValueOnce(
@@ -178,6 +325,7 @@ describe('OwnerRestrictionLiftPage [QE-14]', () => {
     vi.mocked(restrictionsApi.liftRestriction).mockRejectedValueOnce(err);
 
     renderLiftPage();
+    fireEvent.click(screen.getByRole('button', { name: /Nhập mã chế tài thủ công/i }));
     const idInput = screen.getByLabelText(/Mã chế tài/) as HTMLInputElement;
     const reasonInput = screen.getByLabelText(/Lý do gỡ chế tài/) as HTMLTextAreaElement;
 
@@ -203,6 +351,7 @@ describe('OwnerRestrictionLiftPage [QE-14]', () => {
     );
 
     renderLiftPage();
+    fireEvent.click(screen.getByRole('button', { name: /Nhập mã chế tài thủ công/i }));
     fireEvent.change(screen.getByLabelText(/Mã chế tài/), { target: { value: VALID_ID } });
     fireEvent.change(screen.getByLabelText(/Lý do gỡ chế tài/), { target: { value: 'Hợp lệ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gỡ chế tài' }));

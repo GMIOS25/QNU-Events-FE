@@ -338,6 +338,44 @@ describe('EventParticipantsMonitor: summary strip', () => {
     expect(within(waitingRow).getByText(`Thứ tự chờ: ${WAIT_ORDER}`)).toBeInTheDocument();
     expect(within(waitingRow).getByText('Chưa điểm danh')).toBeInTheDocument();
   });
+
+  it('shows amber GPS suspicious warning badge and details only when suspiciousFlag is true [QE-226]', async () => {
+    vi.spyOn(eventsApi, 'fetchEventParticipants').mockResolvedValue(
+      pageOf([
+        participant({
+          studentId: 'sv-gps-suspicious',
+          fullName: 'Phạm Nghi Ngờ',
+          attendanceMethod: 'GPS',
+          suspiciousFlag: true,
+          suspiciousReason: 'LOW_GPS_ACCURACY',
+          checkinDistanceMeters: 42.5,
+          gpsAccuracyMeters: 135,
+        }),
+        participant({
+          studentId: 'sv-gps-clean',
+          fullName: 'Hoàng Bình Thường',
+          attendanceMethod: 'GPS',
+          suspiciousFlag: false,
+          suspiciousReason: null,
+          checkinDistanceMeters: 18,
+          gpsAccuracyMeters: 12,
+        }),
+      ])
+    );
+
+    renderMonitor();
+    const table = await openRoster();
+    const rows = within(table).getAllByRole('row');
+    const [, suspiciousRow, cleanRow] = rows;
+
+    const badge = within(suspiciousRow).getByText('Vị trí cần kiểm tra');
+    expect(badge).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/42\.5\s*m/)).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/135\s*m/)).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/LOW_GPS_ACCURACY|Độ chính xác GPS thấp/i)).toBeInTheDocument();
+
+    expect(within(cleanRow).queryByText('Vị trí cần kiểm tra')).not.toBeInTheDocument();
+  });
 });
 
 describe('EventParticipantsMonitor: roster filters and paging', () => {

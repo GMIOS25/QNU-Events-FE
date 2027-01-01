@@ -17,7 +17,7 @@ import { test, expect, type Page, type Response } from '@playwright/test';
  *        pwsh ./scripts/load-qa-dataset.ps1   (from QNU-Events-BE)
  *   3. Supply credentials strictly via environment variables (no hardcoded passwords — R7):
  *        LIVE_OWNER_USER / LIVE_OWNER_PASS     (e.g. qa_owner01)
- *        LIVE_STUDENT_USER / LIVE_STUDENT_PASS (e.g. qa_sv_0001)
+ *        LIVE_STUDENT_USER / LIVE_STUDENT_PASS (e.g. qa_sv_0500 — unregistered on upcoming QA events)
  *        LIVE_BCS_USER / LIVE_BCS_PASS         (e.g. qa_bcs_only01 — pure CLASS_REPRESENTATIVE)
  *        LIVE_ADMIN_USER / LIVE_ADMIN_PASS     (e.g. qa_admin01)
  */
@@ -48,9 +48,24 @@ function attachTelemetry(page: Page): Telemetry {
   page.on('console', (msg) => {
     if (msg.type() !== 'error') return;
     const text = msg.text();
+    const locUrl = msg.location().url || '';
     // Browser emits a console error when SPA bootstrap probes /api/v1/auth/me before sign-in.
     if (text.includes('401') && text.includes('Unauthorized')) return;
-    telemetry.consoleErrors.push(text);
+    // Expected REST 404 when an unregistered student opens an event detail page and probes /registrations/me.
+    if (
+      text.includes('404') &&
+      /\/api\/v1\/events\/[0-9a-f-]{36}\/registrations\/me(?:\?|$)/i.test(locUrl)
+    ) {
+      return;
+    }
+    // Synthetic QA dataset seeds non-routable placeholder banner URLs under events.qnu.edu.vn/banners/qa-event-*.
+    if (
+      text.includes('ERR_NAME_NOT_RESOLVED') &&
+      /^https:\/\/events\.qnu\.edu\.vn\/banners\/qa-event-/i.test(locUrl)
+    ) {
+      return;
+    }
+    telemetry.consoleErrors.push(locUrl ? `${text} (${locUrl})` : text);
   });
 
   page.on('response', (res: Response) => {
@@ -154,8 +169,24 @@ test.describe('Live full multi-role smoke (requires QA dataset + LIVE_* env vars
     const count = await eventLinks.count();
     expect(count, 'QA dataset must expose at least one event to student').toBeGreaterThan(0);
 
+    // Default /events sorts by startAt ASC (past QA events appear on page 1); filter for upcoming open events first.
+    const searchInput = page.getByPlaceholder('Tìm kiếm sự kiện theo tên tiêu đề...');
+    if ((await searchInput.count()) > 0) {
+      await searchInput.fill('QA-UPCOMING');
+      await page.waitForTimeout(450);
+      await page.waitForLoadState('networkidle');
+    }
+
+    const candidateCount = await eventLinks.count();
+    if (candidateCount === 0 && (await searchInput.count()) > 0) {
+      await searchInput.fill('');
+      await page.waitForTimeout(450);
+      await page.waitForLoadState('networkidle');
+    }
+
+    const activeCount = await eventLinks.count();
     const hrefs: string[] = [];
-    for (let i = 0; i < Math.min(count, 10); i++) {
+    for (let i = 0; i < Math.min(activeCount, 10); i++) {
       const href = await eventLinks.nth(i).getAttribute('href');
       if (href && /^\/events\/[0-9a-f-]{36}$/i.test(href) && !hrefs.includes(href)) {
         hrefs.push(href);
@@ -205,6 +236,12 @@ test.describe('Live full multi-role smoke (requires QA dataset + LIVE_* env vars
     await expect(page.locator('h1')).toContainText(/Duyệt minh chứng điểm danh/i);
     await page.waitForLoadState('networkidle');
 
+    const reviewEventOptions = await page.locator('#review-event-filter option').count();
+    expect(
+      reviewEventOptions,
+      'BCS event filter dropdown must populate from GET /api/v1/review/evidences/events'
+    ).toBeGreaterThan(1);
+
     expect(
       telemetry.forbiddenResponses,
       'Pure CLASS_REPRESENTATIVE must incur zero 403 network responses on /review'
@@ -242,6 +279,11 @@ test.describe('Live full multi-role smoke (requires QA dataset + LIVE_* env vars
     await page.goto('/owner/restrictions');
     await expect(page.locator('h1')).toContainText(/Gỡ chế tài hạn chế đăng ký/i);
     await page.waitForLoadState('networkidle');
+    await expect(page.locator('#owner-restrictions-search')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Nhập mã chế tài thủ công/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
 
     await logout(page);
     assertHealthyTelemetry(telemetry, 'owner smoke');
@@ -262,6 +304,17 @@ test.describe('Live full multi-role smoke (requires QA dataset + LIVE_* env vars
     await page.waitForLoadState('networkidle');
     const classOptions = await page.locator('#assignment-class option').count();
     expect(classOptions, 'class selector must load options from backend').toBeGreaterThan(1);
+
+    const userPickerInput = page.locator('#assignment-user-search');
+    await expect(userPickerInput).toBeVisible();
+    await userPickerInput.fill('qa_bcs');
+    await expect(page.getByRole('listbox', { name: /Kết quả tìm kiếm người dùng/i })).toBeVisible({
+      timeout: 10_000,
+    });
+    expect(
+      await page.getByRole('listbox', { name: /Kết quả tìm kiếm người dùng/i }).getByRole('option').count(),
+      'user picker must populate matching users from GET /api/v1/admin/users?q='
+    ).toBeGreaterThan(0);
 
     await page.goto('/admin/audit-logs');
     await expect(page.getByRole('heading', { name: 'Nhật ký kiểm toán' })).toBeVisible();

@@ -10,6 +10,7 @@ import { OwnerRestrictionLiftPage } from '../features/restrictions/OwnerRestrict
 import * as restrictionsApi from '../api/restrictions';
 
 vi.mock('../api/restrictions', () => ({
+  fetchOwnerRestrictions: vi.fn(),
   liftRestriction: vi.fn(),
 }));
 
@@ -99,6 +100,14 @@ function renderLayoutWithRoles(roles: string[]) {
 describe('/owner/restrictions authorization & navigation [QE-14]', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.mocked(restrictionsApi.fetchOwnerRestrictions).mockReset();
+    vi.mocked(restrictionsApi.fetchOwnerRestrictions).mockResolvedValue({
+      content: [],
+      totalElements: 0,
+      totalPages: 0,
+      size: 20,
+      number: 0,
+    });
     vi.mocked(restrictionsApi.liftRestriction).mockReset();
   });
 
@@ -109,10 +118,11 @@ describe('/owner/restrictions authorization & navigation [QE-14]', () => {
     expect(route?.element?.props.children?.type).toBe(OwnerRestrictionLiftPage);
   });
 
-  it('redirects anonymous visitors to /login without calling liftRestriction', async () => {
+  it('redirects anonymous visitors to /login without calling restriction APIs', async () => {
     renderOwnerRestrictionsRoute(null);
     expect(await screen.findByTestId('login-page')).toBeInTheDocument();
     expect(restrictionsApi.liftRestriction).not.toHaveBeenCalled();
+    expect(restrictionsApi.fetchOwnerRestrictions).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -121,10 +131,11 @@ describe('/owner/restrictions authorization & navigation [QE-14]', () => {
     ['CVHT'],
     ['SYSTEM_ADMIN'],
     ['STUDENT', 'CLASS_REPRESENTATIVE'],
-  ])('redirects %s to /unauthorized without calling liftRestriction', async (...roles) => {
+  ])('redirects %s to /unauthorized without calling restriction APIs', async (...roles) => {
     renderOwnerRestrictionsRoute(roles);
     expect(await screen.findByTestId('unauthorized-page')).toBeInTheDocument();
     expect(restrictionsApi.liftRestriction).not.toHaveBeenCalled();
+    expect(restrictionsApi.fetchOwnerRestrictions).not.toHaveBeenCalled();
   });
 
   it.each([['EVENT_OWNER'], ['EVENT_OWNER', 'STUDENT']])(

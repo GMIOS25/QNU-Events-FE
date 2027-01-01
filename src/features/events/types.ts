@@ -222,6 +222,11 @@ export interface EventParticipantItem {
   readonly attendanceMethod?: ParticipantAttendanceMethod;
   readonly attendanceAt?: string;
   readonly registeredAt: string;
+  // Chỉ có ở endpoint EVENT_OWNER khi điểm danh GPS/OFFLINE_GPS (hoặc có cờ nghi ngờ); ẩn tuyệt đối khỏi endpoint STUDENT (A-QE55-03, QE-226).
+  readonly suspiciousFlag?: boolean;
+  readonly suspiciousReason?: string | null;
+  readonly checkinDistanceMeters?: number | null;
+  readonly gpsAccuracyMeters?: number | null;
 }
 
 export interface ParticipantCounters {
