@@ -10,6 +10,7 @@
     "lint": "oxlint src -A react/only-export-components",
     "test": "vitest run",
     "e2e": "playwright test",
+    "e2e:live": "playwright test -c playwright.live.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {
