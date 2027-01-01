@@ -13,7 +13,7 @@
 | `POST` | `/api/v1/auth/login` | Public | `{ loginId, password, rememberMe?: boolean }` | `200 { accessToken, expiresAt, user }` (+ Cookie `HttpOnly; Secure; SameSite=Lax` `qnu_refresh` nếu `rememberMe=true`, `mustChangePassword` nếu bật) | `401 INVALID_CREDENTIALS` *(luôn BCrypt trước kiểm tra `LOCKED`)*, `403 FORBIDDEN` *(tạm khóa 15p sau 5 lần sai hoặc khóa quản trị)* |
 | `POST` | `/api/v1/auth/refresh` | Cookie + CSRF | Cookie `qnu_refresh` + Header `X-XSRF-TOKEN` | `200 { accessToken, expiresAt, user }` *(xoay Refresh Token mới)* | `401 SESSION_EXPIRED`, `401 SESSION_REVOKED`, `403 FORBIDDEN` |
 | `POST` | `/api/v1/auth/logout-all` | Authenticated | — | `204 No Content` *(tăng `auth_version`, thu hồi toàn bộ `refresh_tokens` của user và xóa cookie `qnu_refresh` / `XSRF-TOKEN`)* | `401 UNAUTHENTICATED` |
-| `POST` | `/api/v1/auth/google` | Public | `{ idToken, rememberMe?: boolean }` | `200 { accessToken, expiresAt, user }` | `403 OAUTH_DOMAIN_NOT_ALLOWED`, `403 OAUTH_ACCOUNT_NOT_PROVISIONED`, `403 OAUTH_IDENTITY_MISMATCH` |
+| `POST` | `/api/v1/auth/google` | Public | `{ idToken, rememberMe?: boolean }` | `200 { accessToken, expiresAt, user }` *(cấp Cookie `qnu_refresh` + `XSRF-TOKEN` nếu `rememberMe=true`, liên kết nguyên tử `google_sub`)* | `401 UNAUTHENTICATED`, `403 OAUTH_DOMAIN_NOT_ALLOWED`, `403 OAUTH_ACCOUNT_NOT_PROVISIONED`, `403 OAUTH_IDENTITY_MISMATCH`, `403 FORBIDDEN` |
 | `POST` | `/api/v1/auth/change-password` | Authenticated | `{ currentPassword?, newPassword }` (`currentPassword` bắt buộc khi tài khoản đã có mật khẩu; `newPassword` 8–64 ký tự) | `204 No Content` *(xóa `mustChangePassword`, nâng `auth_version`, thu hồi mọi phiên)* | `400 VALIDATION_FAILED` (`fields.currentPassword`, `fields.newPassword`, `details.reason = PASSWORD_UNCHANGED`), `401 UNAUTHENTICATED` |
 | `POST` | `/api/v1/auth/forgot-password` | Public | `{ email }` | `202 { message }` *(cùng một phản hồi kể cả khi email không tồn tại, tài khoản bị khóa hay yêu cầu bị chặn)* | `400 VALIDATION_FAILED` (`fields.email`) |
 | `POST` | `/api/v1/auth/reset-password` | Public | `{ token, newPassword }` | `204 No Content` *(tiêu thụ `credential_tokens` 1 lần)* | `400 VALIDATION_FAILED` (`fields.newPassword`; token không tồn tại, hết hạn, đã dùng hay sai mục đích đều trả cùng một thông báo) |
@@ -133,6 +133,7 @@ Quản trị tài khoản cho các endpoint `/api/v1/admin/users/**` (`QE-35`, `
   - Quy tắc lưu pool & trường tùy chọn (`QE-12`): `PUT /api/v1/events/{id}` mang `pools` (kể cả `[]`) trả `409 VERSION_CONFLICT` khi sự kiện đã có pool với `used > 0` (áp dụng cho lần sửa toàn bộ của bản nháp; sự kiện đã công bố có đăng ký chỉ đổi được `pools[].capacity`, xem quy tắc `QE-102` bên dưới); mỗi lần thay pool đều làm tăng `version` (preview cũ trả `409 PREVIEW_OUTDATED`). `bannerUrl`, `organizerUnit`, `participationFee` được `trim` trước khi kiểm tra độ dài và lưu; sau `trim` còn rỗng thì lưu `NULL`.
   - `EventSummary` / `EventDetail` bổ sung `attendanceManualState: "AUTO" | "OPEN" | "CLOSED"`, `registrationClosedEarly: boolean`, `attendanceOpen = status === "PUBLISHED" && attendanceManualState !== "CLOSED" && attendanceOpenAt <= now <= attendanceCloseAt`.
   - `EventDetail` bổ sung `hasRegistrations: boolean` (`QE-102`, chỉ có trong phản hồi): `true` khi sự kiện đã có dòng đăng ký. Giao diện dùng cờ này để chọn hình thức sửa sự kiện đã công bố (sửa toàn bộ hay chỉ sửa trường an toàn).
+  - `EventSummary` bổ sung `registrationDeadline: string` (ISO-8601; `QE-215`, `BUG-BE-04`, `A-QE215-01`): `GET /api/v1/events` trả hạn đăng ký của mỗi sự kiện ở cả góc nhìn `STUDENT` và `EVENT_OWNER`, cùng giá trị với `registrationDeadline` của `GET /api/v1/events/{id}`. `registrationOpen` giữ nguyên nghĩa (cổng đăng ký mở **và** còn chỗ), nên sự kiện đã đủ suất nhưng chưa quá hạn đăng ký có `registrationOpen = false`, `remainingQuota = 0` và `registrationDeadline` ở tương lai; giao diện dựa vào `registrationDeadline` để hiện "Hết suất · Mở hàng chờ" thay cho "Đã đóng đăng ký".
   - Quy tắc sửa sự kiện theo trạng thái của `PUT /api/v1/events/{id}` (`QE-102`, theo `A-EVT-01`, `A-EVT-02`; các điểm triển khai chưa có trong SRS ghi tại `A-QE102-01..A-QE102-08` trong [`decisions.md`](../decisions.md)):
     - `DRAFT`: sửa toàn bộ theo quy tắc `QE-12` ở trên.
     - `PUBLISHED` **chưa có registration** (`hasRegistrations = false`): sửa toàn bộ; sau khi lưu, sự kiện **trở về `DRAFT`** (`status: "DRAFT"`, `previewedVersion` và `publishedAt` là `null`). Sinh viên không thấy bản sửa cho tới khi chủ sự kiện xem trước và công bố lại.
@@ -151,7 +152,7 @@ Quản trị tài khoản cho các endpoint `/api/v1/admin/users/**` (`QE-35`, `
     | `CVHT` | `PUBLISHED` và `CANCELLED` của các lớp đang được phân công (`advisor_class_assignment` còn hiệu lực). CVHT chưa được phân công nhận `[]`. |
 
   - `as` cho người có nhiều vai trò: `OWNER` \| `STUDENT` \| `CVHT`. Bỏ qua `as` thì theo thứ tự `EVENT_OWNER` → `CVHT` → `STUDENT`. Gọi `as` với vai trò mà tài khoản không có trả `403 FORBIDDEN`; giá trị khác trả `400 VALIDATION_FAILED`.
-  - Ở góc nhìn `CVHT`, mục lịch không mở được trang chi tiết: `GET /api/v1/events/{id}` hiện chỉ phục vụ chủ sự kiện và `STUDENT`, trả `404 NOT_FOUND` cho `CVHT`. Giao diện vì vậy không gắn liên kết chi tiết cho mục lịch ở góc nhìn này (`A-QE105-06`).
+  - Ở góc nhìn `CVHT`, mục lịch không mở được trang chi tiết: `GET /api/v1/events` và `GET /api/v1/events/{id}` chỉ phục vụ `STUDENT` và `EVENT_OWNER`; tài khoản chỉ có `CVHT` hoặc `CLASS_REPRESENTATIVE` (không kiêm hai vai trò đó) nhận `403 FORBIDDEN`, `CVHT` xem sự kiện của lớp được phân công qua lịch (`A-QE105-06`, `A-QE214-01`). Giao diện vì vậy không gắn liên kết chi tiết cho mục lịch ở góc nhìn này.
   - `CalendarEventItem`: không phân trang, không có mô tả dài hay tọa độ GPS; chi tiết lấy qua `GET /api/v1/events/{id}`.
     ```typescript
     interface CalendarEventItem {
@@ -188,6 +189,11 @@ Quản trị tài khoản cho các endpoint `/api/v1/admin/users/**` (`QE-35`, `
       attendanceMethod?: "DYNAMIC_QR" | "GPS" | "EVIDENCE" | "PROXY_EVIDENCE" | "OFFLINE_QR" | "OFFLINE_GPS"; // vắng mặt khi chưa điểm danh
       attendanceAt?: string;  // vắng mặt khi chưa điểm danh
       registeredAt: string;
+      // Chỉ có ở endpoint EVENT_OWNER khi điểm danh GPS/OFFLINE_GPS (hoặc có cờ nghi ngờ); ẩn tuyệt đối khỏi endpoint STUDENT (A-QE55-03, QE-226):
+      suspiciousFlag?: boolean;
+      suspiciousReason?: string;
+      checkinDistanceMeters?: number;
+      gpsAccuracyMeters?: number;
     }
 
     interface ParticipantCounters {
@@ -210,13 +216,19 @@ Quản trị tài khoản cho các endpoint `/api/v1/admin/users/**` (`QE-35`, `
 ### Vòng đời Trạng thái, Hủy, Xóa & Theo dõi
 | Method | Endpoint | Quyền hạn | Request | Response thành công | Quy tắc & Lỗi |
 |---|---|---|---|---|---|
-| `PATCH` | `/api/v1/events/{id}/state` | `EVENT_OWNER` | `{ action: "OPEN_REG" \| "CLOSE_REG" \| "OPEN_ATT" \| "CLOSE_ATT" \| "AUTO_ATT" }` | `200 EventDetail` | `OPEN_ATT`/`AUTO_ATT` **bắt buộc** `attendanceOpenAt <= now <= attendanceCloseAt` (ngoài khung trả `409 ATTENDANCE_NOT_OPEN`). Idempotent khi trạng thái mục tiêu đã đạt. |
-| `POST` | `/api/v1/events/{id}/cancel` | `EVENT_OWNER` | `{ reason: string }` (`10–500` ký tự) | `200 EventDetail` (`status: "CANCELLED"`) | Đẩy `NOTIFY_EVENT_CANCELLED` vào `outbox_events`. |
-| `DELETE` | `/api/v1/events/{id}` | `EVENT_OWNER` (chủ sự kiện) | — | `204 No Content` | Chỉ xóa cứng `DRAFT` chưa có registration (`QE-102`, `A-EVT-02`). Khác `DRAFT` hoặc đã có registration trả `409 VERSION_CONFLICT` kèm `details.status`; gọi lại sau khi đã xóa trả `404 NOT_FOUND`. |
+| `PATCH` | `/api/v1/events/{id}/state` | `EVENT_OWNER` | `{ action: "OPEN_REG" \| "CLOSE_REG" \| "OPEN_ATT" \| "CLOSE_ATT" \| "AUTO_ATT" }` | `200 EventDetail` | `OPEN_ATT`/`AUTO_ATT` **bắt buộc** `attendanceOpenAt <= now <= attendanceCloseAt` (ngoài khung trả `409 ATTENDANCE_NOT_OPEN`). Idempotent khi trạng thái mục tiêu đã đạt. Sự kiện của chủ sự kiện khác trả `403 FORBIDDEN` (quy tắc chung ngay dưới bảng). |
+| `POST` | `/api/v1/events/{id}/cancel` | `EVENT_OWNER` | `{ reason: string }` (`10–500` ký tự) | `200 EventDetail` (`status: "CANCELLED"`) | Đẩy `NOTIFY_EVENT_CANCELLED` vào `outbox_events`. Sự kiện của chủ sự kiện khác trả `403 FORBIDDEN`, kiểm trước khi kiểm `reason` (`A-QE32-04`). |
+| `DELETE` | `/api/v1/events/{id}` | `EVENT_OWNER` (chủ sự kiện) | — | `204 No Content` | Chỉ xóa cứng `DRAFT` chưa có registration (`QE-102`, `A-EVT-02`). Khác `DRAFT` hoặc đã có registration trả `409 VERSION_CONFLICT` kèm `details.status`; gọi lại sau khi đã xóa trả `404 NOT_FOUND`. Người không phải chủ sự kiện nhận `403 FORBIDDEN` (`A-QE102-03`). |
 | `GET` | `/api/v1/events` | `EVENT_OWNER` / `STUDENT` | Query: `q?`, `activityType?`, `as?` (`OWNER` \| `STUDENT`), `page?`, `size?` | `200 Page<EventSummary>` | `as` chọn góc nhìn cho người có cả hai vai trò (`QE-102`). Bỏ qua `as`: giữ hành vi cũ, `EVENT_OWNER` nhận sự kiện của mình. `as=STUDENT`: nhận sự kiện `PUBLISHED` cho lớp mình kèm `myRegistrationStatus`. Thiếu vai trò tương ứng trả `403 FORBIDDEN`; giá trị khác trả `400 VALIDATION_FAILED`. |
 | `GET` | `/api/v1/events/{id}` | `EVENT_OWNER` (chủ sự kiện) / `STUDENT` | Query: `as?` (`OWNER` \| `STUDENT`) | `200 EventDetail` | Bỏ qua `as`: chủ sự kiện xem sự kiện của mình theo góc nhìn chủ sự kiện; người có thêm `STUDENT` xem sự kiện của người khác theo góc nhìn sinh viên. `as=STUDENT` luôn theo góc nhìn sinh viên (ẩn tọa độ GPS, không thấy `DRAFT`); `as=OWNER` chỉ thấy sự kiện của mình (sự kiện của người khác trả `404 NOT_FOUND`). |
 | `GET` | `/api/v1/events/calendar` | `STUDENT` / `EVENT_OWNER` / `CVHT` | Query: `view=WEEK\|MONTH`, `from`, `to` (ISO-8601), `as?` (`OWNER` \| `STUDENT` \| `CVHT`) | `200 CalendarEventItem[]` | Lọc phạm vi theo vai trò (`QE-105`), bao gồm sự kiện `CANCELLED` để hiển thị trạng thái. Quy tắc chi tiết ở phần "Lịch sự kiện theo vai trò" bên trên bảng (`A-QE105-01..06`). |
-| `GET` | `/api/v1/events/{id}/participants` | `EVENT_OWNER` (chủ sự kiện) | Query: `status?`, `attendance?`, `q?`, `page?`, `size?` | `200 EventParticipantsPage` | Danh sách SV + live counter điểm danh (`QE-75`). Quy tắc chi tiết ở phần "Danh sách người tham gia cho chủ sự kiện" bên trên bảng (`A-QE75-01..06`). |
+| `GET` | `/api/v1/events/{id}/participants` | `EVENT_OWNER` (chủ sự kiện) | Query: `status?`, `attendance?`, `q?`, `page?`, `size?` | `200 EventParticipantsPage` | Danh sách SV + live counter điểm danh (`QE-75`). Quy tắc chi tiết ở phần "Danh sách người tham gia cho chủ sự kiện" bên trên bảng (`A-QE75-01..06`). Sự kiện của chủ sự kiện khác trả `404 NOT_FOUND`. |
+
+> **Quy tắc mã lỗi khi `EVENT_OWNER` gọi trên sự kiện của chủ sự kiện khác (`QE-216` / `BUG-BE-05`, `A-QE216-01`).** Mã trả về phụ thuộc vào loại endpoint. Đây là hành vi có chủ đích, đã được duyệt riêng ở từng phần (tham chiếu trong ngoặc):
+> - **Đường đọc dữ liệu sự kiện trả `404 NOT_FOUND`**, không phân biệt với sự kiện không tồn tại, để không lộ sự kiện của người khác: `GET /api/v1/events/{id}` (`A-QE105-06`), `GET /api/v1/events/{id}/participants` (`A-QE75-01`), `GET /api/v1/events/{id}/export` (`A-QE63-01`). Ở góc nhìn chủ sự kiện, `GET /api/v1/events` và `GET /api/v1/events/calendar` chỉ trả sự kiện của chính mình. Tệp minh chứng theo cùng nguyên tắc (`A-EVD-02`).
+> - **Đường thao tác trên sự kiện trả `403 FORBIDDEN`**: `PUT /api/v1/events/{id}`, `GET /api/v1/events/{id}/preview`, `POST /api/v1/events/{id}/publish`, `PATCH /api/v1/events/{id}/state`, `POST /api/v1/events/{id}/cancel` (`A-QE32-04`), `DELETE /api/v1/events/{id}` (`A-QE102-03`), `GET /api/v1/events/{id}/qr`, `POST /api/v1/restrictions/{id}/lift` (`A-QE14-03`). Sự kiện không tồn tại trả `404 NOT_FOUND`.
+> - **Quyết định khiếu nại ngoài phạm vi xử lý** (`POST /api/v1/owner/appeals/{id}/decide`, `POST /api/v1/advisor/appeals/{id}/decide`) trả `404 NOT_FOUND` như khi khiếu nại không tồn tại.
+> - **Sai vai trò** (ví dụ `STUDENT` gọi endpoint của `EVENT_OWNER`) trả `403 FORBIDDEN`.
 
 ---
 
@@ -259,9 +271,10 @@ interface NotificationPageResponse {
 | `GET` | `/api/v1/events/{id}/registrations/me` | `STUDENT` | — | `200 { id, status, poolId?, waitOrder?, waitPosition?, waitingAt?, registeredAt }` | `403 FORBIDDEN`, `404 NOT_FOUND` |
 | `DELETE` | `/api/v1/events/{id}/registrations/me` | `STUDENT` | Header tùy chọn: `Idempotency-Key` (`1–100` ký tự) | `200 { id, status: "CANCELLED" }` | `400 VALIDATION_FAILED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ALREADY_CHECKED_IN`, `409 VERSION_CONFLICT` *(khi `NO_SHOW` hoặc đang có điểm danh `PENDING`)*, `409 CANCELLATION_CUTOFF_PASSED` *(khi `REGISTERED` và `now >= startAt - 12h`)* |
 | `GET` | `/api/v1/me/restrictions` | `STUDENT` | — | `200 StudentRestrictionDto[]` | `401 UNAUTHENTICATED`, `403 FORBIDDEN` *(trả bản ghi `ACTIVE`/`PAUSED` của chính SV theo `Clock` server, sắp `ACTIVE` trước `PAUSED`, `bannedUntil DESC`, không có trả `[]`)* |
-| `POST` | `/api/v1/restrictions/{id}/lift` | `EVENT_OWNER` *(chủ `sourceEventId`)* | `{ reason: string }` *(bắt buộc `1–500` ký tự sau `trim`)* | `200 StudentRestrictionDto` | `400 VALIDATION_FAILED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 VERSION_CONFLICT` *(khi chế tài đã `LIFTED` hoặc `EXPIRED`)* |
+| `GET` | `/api/v1/owner/restrictions` | `EVENT_OWNER` *(chủ `sourceEventId`)* | Query: `status?` (`ACTIVE_OR_PAUSED` mặc định \| `ALL` \| `ACTIVE` \| `PAUSED` \| `LIFTED` \| `EXPIRED`), `q?` (tìm `student_code`, `full_name`, `events.title`, escape wildcard `\`, `%`, `_`), `page?` (mặc định `0`), `size?` (mặc định `20`, tối đa `100`) | `200 Page<OwnerRestrictionItem>` | `400 VALIDATION_FAILED` *(sai `status`)*, `401 UNAUTHENTICATED`, `403 FORBIDDEN` *(sai vai trò)*; chỉ trả chế tài thuộc sự kiện `events.owner_id = currentUser.userId()` (`QE-226`). |
+| `POST` | `/api/v1/restrictions/{id}/lift` | `EVENT_OWNER` *(chủ `sourceEventId`)* | `{ reason: string }` *(bắt buộc `1–500` ký tự sau `trim`)* | `200 StudentRestrictionDto` | `400 VALIDATION_FAILED`, `403 FORBIDDEN` *(sai vai trò, hoặc sai chủ sở hữu `sourceEventId`; kiểm trước khi kiểm `reason` — `A-QE14-03`)*, `404 NOT_FOUND` *(chế tài không tồn tại)*, `409 VERSION_CONFLICT` *(khi chế tài đã `LIFTED` hoặc `EXPIRED`)* |
 
-### `StudentRestrictionDto` (`QE-14`)
+### `StudentRestrictionDto` & `OwnerRestrictionItem` (`QE-14`, `QE-226`)
 
 ```typescript
 interface StudentRestrictionDto {
@@ -275,6 +288,23 @@ interface StudentRestrictionDto {
   liftedBy?: string | null;
   liftedReason?: string | null;
   liftedAt?: string | null;
+  createdAt: string;
+}
+
+interface OwnerRestrictionItem {
+  id: string;
+  studentId: string;
+  studentCode: string | null;
+  studentFullName: string;
+  className: string | null;
+  sourceEventId: string;
+  sourceEventTitle: string;
+  bannedUntil: string;
+  status: "ACTIVE" | "PAUSED" | "LIFTED" | "EXPIRED";
+  pausedByAppealId: string | null;
+  liftedBy: string | null;
+  liftedReason: string | null;
+  liftedAt: string | null;
   createdAt: string;
 }
 ```
@@ -291,14 +321,20 @@ interface StudentRestrictionDto {
 | `POST` | `/api/v1/events/{id}/attendance/evidence` | `STUDENT` | `multipart/form-data`: `file` (JPEG/PNG magic bytes `< 5MB`) + `Idempotency-Key` | `201/200 { attendanceId, evidenceId, status: "PENDING" }` | Cho phép trong `[attendanceOpenAt, COALESCE(evidenceDeadline, attendanceCloseAt + 24h)]`. Lỗi file trả `422 INVALID_EVIDENCE_FILE` (`counted=false`, không trừ 3 lượt tự động). |
 | `POST` | `/api/v1/events/{id}/attendance/proxy` | `STUDENT` | `multipart/form-data`: `targetStudentId` (hoặc `studentCode`), `file` + `Idempotency-Key` *(không hỗ trợ `reason` ở `V2`; gửi `reason` không rỗng trả `400 VALIDATION_FAILED`)* | `201/200 { attendanceId, evidenceId, status: "PENDING", isProxy: true }` | Bắt buộc người nộp `REGISTERED` trước khi tra MSSV; `submittedBy != targetStudentId`; mục tiêu không tồn tại / ngoài phạm vi `REGISTERED` sự kiện trả thống nhất `404 NOT_FOUND`; luôn tạo trạng thái `PENDING` chờ BCS duyệt. |
 | `GET` | `/api/v1/review/evidences` | `CLASS_REPRESENTATIVE` | Query: `eventId?`, `status?`, `page`, `size` | `200 Page<EvidenceReviewItem>` | Lọc theo `bcs_class_assignment WHERE revoked_at IS NULL`. |
+| `GET` | `/api/v1/review/evidences/events` | `CLASS_REPRESENTATIVE` | — | `200 ReviewEventOption[]` | Danh sách sự kiện distinct có minh chứng của SV thuộc lớp đang được gán cho BCS hiện tại (`bcs_class_assignment WHERE revoked_at IS NULL`), sắp `start_at DESC, title ASC` (`QE-226`). |
 | `GET` | `/api/v1/review/evidences/{id}/file` | `CLASS_REPRESENTATIVE` / `CVHT` / `EVENT_OWNER` / `STUDENT` *(chính chủ)* | — | `200` stream ảnh gốc (`image/jpeg`/`image/png`, `Content-Disposition: inline`) + `Cache-Control: private, no-store` | Không bao giờ trả public filesystem path hay URL công khai. Phạm vi xem theo `A-EVD-01`/`A-EVD-03`; ngoài phạm vi, không tồn tại, đã xóa hoặc mất tệp → `404` (`A-EVD-02`); `SYSTEM_ADMIN` → `403`. Người xử lý xem thì ghi audit `EVIDENCE_FILE_VIEWED` (`A-EVD-04`). |
 | `POST` | `/api/v1/review/evidences/{id}/approve` | `CLASS_REPRESENTATIVE` | `{ note?: string }` | `200 EvidenceReviewItem` (`ACCEPTED`) | Khóa đồng thời; đã duyệt/từ chối trả `409 VERSION_CONFLICT`. |
 | `POST` | `/api/v1/review/evidences/{id}/reject` | `CLASS_REPRESENTATIVE` | `{ reason: string }` | `200 EvidenceReviewItem` (`REJECTED`) | `reason` bắt buộc (`1–255` ký tự); ghi `reviewed_at` làm mốc `T0` cho Appeal. |
 | `POST` | `/api/v1/events/{id}/attendance/offline-sync` | `STUDENT` | Batch item (`multipart` hoặc JSON + ref file): `{ items: [{ clientAttemptId, payloadSha256, method: "OFFLINE_QR"\|"OFFLINE_GPS"\|"EVIDENCE", capturedAt, token?, latitude?, longitude?, accuracyMeters? }] }` + `Idempotency-Key` | `200 { results: [{ clientAttemptId, outcome, attendanceStatus, reasonCode?, isOfflineLateSync }] }` | **Đường dẫn duy nhất** cho Sprint 3 Offline Sync. Quá `attendanceCloseAt + 24h` trả `422 OFFLINE_SYNC_WINDOW_EXPIRED`. Kiểm tra HMAC QR + Haversine hoàn toàn trên server. |
 
-### `EvidenceReviewItem` (`QE-43`, `A-QE43-01`)
+### `EvidenceReviewItem` & `ReviewEventOption` (`QE-43`, `A-QE43-01`, `QE-226`)
 
 ```typescript
+interface ReviewEventOption {
+  id: string;
+  title: string;
+}
+
 interface EvidenceReviewItem {
   id: string;                        // attendance_evidences.id
   attendanceId: string;              // attendances.id
@@ -332,18 +368,19 @@ interface EvidenceReviewItem {
 
 - **Content-Type:** `application/json` (cho `OFFLINE_QR` / `OFFLINE_GPS`) hoặc `multipart/form-data` (part `payload` = JSON `OfflineSyncBatchRequest`; các tệp ảnh `EVIDENCE` gắn part theo `item.fileRef` hoặc mặc định `file_<clientAttemptId>`).
 - **Header bắt buộc:** `Idempotency-Key` (`1..100` ký tự, kiểm tra ở cấp request). Cơ chế chống trùng lặp (idempotency & replay) chạy **theo từng mục bằng `items[*].clientAttemptId`** trên `attendance_attempts(event_id, student_id, idempotency_key)` để hỗ trợ retry toàn phần hoặc một phần batch an toàn (`A-QE33-06`). Giới hạn batch `1..20` mục, cấm trùng `clientAttemptId` trong cùng request (`400 VALIDATION_FAILED`).
+- **Tài liệu thiết kế đầy đủ:** [`docs/architecture/offline-sync-specification.md`](../architecture/offline-sync-specification.md).
 
 ```typescript
 interface OfflineSyncItemRequest {
-  clientAttemptId: string;
-  payloadSha256: string;
+  clientAttemptId: string;                              // UUID v4 sinh lúc ghi nhận offline (1..100 ký tự)
+  payloadSha256: string;                                // 64 hex SHA-256 chuẩn hóa (A-QE33-03)
   method: "OFFLINE_QR" | "OFFLINE_GPS" | "EVIDENCE";
-  capturedAt: string;
-  token?: string;
-  latitude?: number;
-  longitude?: number;
-  accuracyMeters?: number;
-  fileRef?: string;
+  capturedAt: string;                                   // ISO-8601 lúc thiết bị ghi nhận (không tin thay server — R9)
+  token?: string;                                       // Bắt buộc khi method = OFFLINE_QR
+  latitude?: number;                                    // Bắt buộc khi method = OFFLINE_GPS
+  longitude?: number;                                   // Bắt buộc khi method = OFFLINE_GPS
+  accuracyMeters?: number;                              // Bắt buộc khi method = OFFLINE_GPS
+  fileRef?: string;                                     // Tên part multipart khi method = EVIDENCE (mặc định file_<clientAttemptId>)
 }
 
 interface OfflineSyncBatchRequest {
@@ -354,17 +391,17 @@ interface OfflineSyncItemResult {
   clientAttemptId: string;
   outcome: "ACCEPTED" | "PENDING" | "REJECTED";
   attendanceStatus: "ACCEPTED" | "PENDING" | "NOT_CHECKED_IN";
-  reasonCode?: string | null;
-  detailReason?: string | null;
+  reasonCode?: string | null;                           // vd: OFFLINE_SYNC_WINDOW_EXPIRED, QR_BAD_SIGNATURE, GPS_OUT_OF_RANGE...
+  detailReason?: string | null;                         // mã chi tiết phụ (vd: PAYLOAD_INTEGRITY_MISMATCH, OFFLINE_SYNC_DISABLED, IDEMPOTENCY_PAYLOAD_MISMATCH)
   message?: string | null;
-  isOfflineLateSync: boolean;
-  httpStatus: number;
-  replayed: boolean;
+  isOfflineLateSync: boolean;                           // true nếu serverNow > attendanceCloseAt
+  httpStatus: number;                                   // 200 / 201 / 400 / 403 / 409 / 422
+  replayed: boolean;                                    // true khi replay từ attendance_attempts
   attendanceId?: string | null;
   evidenceId?: string | null;
   acceptedAt?: string | null;
   submittedAt?: string | null;
-  syncDeadlineAt?: string | null;
+  syncDeadlineAt?: string | null;                       // mốc hạn đồng bộ khi trả OFFLINE_SYNC_WINDOW_EXPIRED
   distanceMeters?: number | null;
   allowedRadiusMeters?: number | null;
   attemptCount?: number | null;
@@ -472,9 +509,39 @@ interface AppealDto {
 | `POST` | `/api/v1/admin/imports/students` | `SYSTEM_ADMIN` | `multipart/form-data`: `file`; Query: `importMode?` (`UPSERT` \| `CREATE_ONLY` \| `SKIP_EXISTING`), `dryRun?` (`boolean`, mặc định `false`), `allowClassTransfer?` (`boolean`, mặc định `false`) | `200 ImportReport` | `QNU-Events-BE/docs/import-contract/student-import-contract.md` |
 | `GET` | `/api/v1/admin/imports/students/template` | `SYSTEM_ADMIN` | Query: `format=csv\|xlsx` (mặc định `csv`) | File stream (`text/csv;charset=UTF-8` có BOM / `.xlsx` cột mã định dạng Text) | Trả `400 VALIDATION_FAILED` nếu `format` ngoài `csv\|xlsx`. CORS chỉ expose `X-Request-Id`/`X-Trace-Id` (không expose `Content-Disposition`) nên FE đặt tên tệp `qnu-students-template.{csv\|xlsx}`. |
 | `GET` | `/api/v1/events/{id}/export` | `EVENT_OWNER` *(sự kiện của mình)* / `SYSTEM_ADMIN` | Query: `format?` (`csv`\|`xlsx`, mặc định `csv`), `status?`, `attendance?`, `method?`, `classId?`, `departmentId?`, `q?` | File stream (`text/csv;charset=UTF-8` có BOM / `.xlsx`), kèm header `Content-Disposition`, `X-Export-Row-Count`, `Cache-Control: no-store, private` | Chống Formula Injection (`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`), **không** xuất PII/GPS/Evidence (`QE-63`). Chi tiết ở mục bên dưới. |
-| `GET` | `/api/v1/admin/exports/events` | `SYSTEM_ADMIN` | Query: `q?` (tối đa `200` ký tự), `status?` (`DRAFT`\|`PUBLISHED`\|`CANCELLED`), `page`, `size` (tối đa `100`) | `200 Page<AdminExportEventItem>` | Danh sách sự kiện mọi chủ sở hữu/trạng thái phục vụ màn `/admin/exports` của Admin (`QE-63`). |
-| `GET` | `/api/v1/exports/departments` | `EVENT_OWNER` / `SYSTEM_ADMIN` | – | `200 ExportDepartmentOption[]` | Danh mục khoa (`id`, `code`, `name`) sắp theo tên phục vụ bộ lọc `departmentId` (`QE-63`). |
-| `GET` | `/api/v1/admin/audit-logs` | `SYSTEM_ADMIN` | Query: `actorId?`, `action?`, `targetType?`, `from?`, `to?`, `page`, `size` | `200 Page<AuditLogDto>` | Phân trang & lọc đa tiêu chí (`QE-23`). |
+| `GET` | `/api/v1/admin/exports/events` | `SYSTEM_ADMIN` | Query: `q?` (tối đa `200` ký tự), `status?` (`DRAFT`\|`PUBLISHED`\|`CANCELLED`), `page`, `size` (tối đa `100`) | `200 Page<ExportableEventItem>` | Danh sách sự kiện mọi chủ sở hữu/trạng thái phục vụ màn `/admin/exports` của Admin (`QE-63`, `A-QE63-07`). |
+| `GET` | `/api/v1/exports/departments` | `EVENT_OWNER` / `SYSTEM_ADMIN` | – | `200 ExportDepartmentOption[]` | Danh mục khoa (`id`, `code`, `name`) sắp theo tên phục vụ bộ lọc `departmentId` (`QE-63`, `A-QE63-07`). |
+| `GET` | `/api/v1/admin/audit-logs` | `SYSTEM_ADMIN` | Query: `action?`, `actorId?`, `actorLoginId?`, `actorRole?`, `targetType?`, `targetId?`, `outcome?` (`SUCCESS`\|`REJECTED`\|`DENIED`), `requestId?`, `from?`, `to?` (ISO-8601, ví dụ `2026-12-01T00:00:00Z`), `page`, `size` | `200 Page<AuditLogDto>` | Lọc đa tiêu chí kết hợp AND, mới nhất trước (`QE-23` / `QE-207`, `A-AUD-01..05`). Chi tiết ở mục `AuditLogDto` bên dưới. |
+| `GET` | `/api/v1/admin/audit-logs/actions` | `SYSTEM_ADMIN` | – | `200 string[]` | Danh sách `action` đã từng ghi, theo thứ tự chữ cái; dùng cho bộ lọc trên giao diện (`QE-207`). |
+
+### `AuditLogDto` & quy tắc tra cứu nhật ký (`QE-23`, `QE-207`)
+
+```typescript
+interface AuditLogDto {
+  id: string;
+  occurredAt: string;
+  actorId: string | null;        // null khi hệ thống thực hiện (job, outbox)
+  actorLoginId: string | null;
+  actorFullName: string | null;
+  actorRole: string | null;      // STUDENT | CLASS_REPRESENTATIVE | EVENT_OWNER | CVHT | SYSTEM_ADMIN | SYSTEM
+  action: string;                // ví dụ EVENT_UPDATE, APPEAL_DECIDED, EVIDENCE_FILE_VIEWED, AUDIT_LOG_SEARCHED
+  targetType: string;
+  targetId: string | null;
+  outcome: "SUCCESS" | "REJECTED" | "DENIED";
+  reasonCode: string | null;
+  details: Record<string, unknown>; // khóa nhạy cảm bị thay bằng "[REDACTED]"
+  requestId: string | null;
+}
+```
+
+- **Lọc:** mọi tham số tùy chọn, kết hợp AND, khớp chính xác.
+  - `action`, `actorRole`, `targetType`, `outcome` không phân biệt hoa thường; `actorLoginId` cũng không phân biệt hoa thường.
+  - `from` tính cả mốc, `to` không tính mốc (`occurredAt ∈ [from, to)`).
+- **Sắp xếp:** luôn `occurredAt` giảm dần rồi `id` giảm dần; tham số `sort` của client bị bỏ qua.
+- **Phân trang:** `size` mặc định `20`, tối đa `100` (lớn hơn thì tự giới hạn về `100`).
+- **Lỗi:** `outcome` ngoài 3 giá trị, `from >= to`, thời gian hoặc `actorId` sai định dạng → `400 VALIDATION_FAILED`.
+- **Chỉ đọc:** không có API tạo/sửa/xóa nhật ký; `POST`/`PUT`/`DELETE` trả `403`. Bảng `audit_logs` có trigger chặn `UPDATE`/`DELETE`.
+- **Ghi vết tra cứu:** mỗi lần gọi danh sách ghi `AUDIT_LOG_SEARCHED` (`targetType = AUDIT_LOG`, `details` gồm bộ lọc, `page`, `size`, `totalElements`; `requestId` lấy từ header `X-Request-Id`). `/actions` không ghi.
 
 ### Xuất báo cáo điểm danh (`GET /api/v1/events/{id}/export` — `QE-63`, `A-QE63-01..06`)
 
@@ -498,7 +565,7 @@ interface AppealDto {
   - Trần mặc định `app.export.max-rows = 50000` (vượt ngưỡng trả `400 VALIDATION_FAILED`).
   - Header phản hồi gồm `Content-Disposition: attachment; filename="event-{id}-attendance.{csv|xlsx}"`, `X-Export-Row-Count`, `Cache-Control: no-store, private`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff` (CORS expose `Content-Disposition` và `X-Export-Row-Count`).
   - Ghi audit hậu giao dịch: `EVENT_EXPORT` (`format`, `rowCount`, `filters` không chứa từ khóa thô) và `EVENT_EXPORT_DENIED`.
-- **Tra cứu phụ trợ UI (`A-QE63-07`):** `GET /api/v1/admin/exports/events` cấp danh sách sự kiện chỉ đọc toàn hệ thống cho màn `/admin/exports` của `SYSTEM_ADMIN`; `GET /api/v1/exports/departments` cấp danh sách khoa cho bộ lọc `departmentId` của cả `EVENT_OWNER` và `SYSTEM_ADMIN`.
+- **Tra cứu phụ trợ UI (`A-QE63-07`):** `GET /api/v1/admin/exports/events` cấp danh sách sự kiện chỉ đọc toàn hệ thống riêng cho `SYSTEM_ADMIN` (giữ nguyên quy tắc phân quyền của `GET /api/v1/events`); `GET /api/v1/exports/departments` cấp danh sách khoa cho bộ lọc `departmentId` của cả `EVENT_OWNER` và `SYSTEM_ADMIN`.
 
 ### `ImportReport` & Mã lỗi Cấp Tệp (`QE-104`, `QE-62`)
 

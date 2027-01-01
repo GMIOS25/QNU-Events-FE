@@ -8,7 +8,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { EventParticipantsMonitor } from './EventParticipantsMonitor';
 import { eventDetailQueryKey } from './perspective';
 import { formatDateTime } from '../../lib/time';
-import { ArrowLeft, QrCode, Users } from 'lucide-react';
+import { ArrowLeft, MapPin, QrCode, Users } from 'lucide-react';
 import type { EventDetail } from './types';
 
 // QE-218 / BUG-FE-01: màn theo dõi người tham gia cho mọi sự kiện của chủ sự kiện, không phụ thuộc phương thức điểm danh.
@@ -63,6 +63,20 @@ const AttendanceNote: React.FC<{ readonly event: EventDetail }> = ({ event }) =>
       Số liệu và danh sách người tham gia được cập nhật tự động. Mở danh sách để lọc hoặc xuất báo
       cáo.
     </p>
+    {event.attendanceMethod === 'GPS' && (
+      <div className="inline-flex flex-col items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+        {typeof event.allowedRadiusMeters === 'number' && (
+          <span className="inline-flex items-center gap-1.5 font-medium text-amber-100">
+            <MapPin className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+            Bán kính cho phép: {event.allowedRadiusMeters} m
+          </span>
+        )}
+        <span>
+          Các lượt điểm danh GPS bất thường (nếu có) sẽ hiển thị cảnh báo kèm khoảng cách và độ
+          chính xác trong bảng người tham gia.
+        </span>
+      </div>
+    )}
     {event.attendanceMethod === 'DYNAMIC_QR' && (
       <Link to={`/events/${event.id}/qr`}>
         <Button

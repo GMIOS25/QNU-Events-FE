@@ -14,7 +14,6 @@ import {
   FileCheck2,
   AlertTriangle,
 } from 'lucide-react';
-import { fetchEvents } from '../../api/events';
 import { ApiErrorException } from '../../api/client';
 import { Button } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
@@ -24,7 +23,12 @@ import { useToast } from '../../components/Toast';
 import { formatDateTime } from '../../lib/time';
 import { useOptionalAuth } from '../auth/AuthContext';
 import { EvidencePreviewImage } from './EvidencePreviewImage';
-import { approveEvidence, fetchReviewEvidences, rejectEvidence } from './reviewApi';
+import {
+  approveEvidence,
+  fetchReviewEvidenceEvents,
+  fetchReviewEvidences,
+  rejectEvidence,
+} from './reviewApi';
 import type { EvidenceReviewItem, EvidenceReviewStatus } from './types';
 
 type StatusFilterValue = 'ALL' | EvidenceReviewStatus;
@@ -134,9 +138,9 @@ export const EvidenceReviewPage: React.FC = () => {
     queryFn: () => fetchReviewEvidences(queryParams),
   });
 
-  const { data: eventsPage } = useQuery({
+  const { data: reviewEventOptions } = useQuery({
     queryKey: ['review-evidences-event-options'],
-    queryFn: () => fetchEvents({ page: 0, size: 100 }),
+    queryFn: () => fetchReviewEvidenceEvents(),
     staleTime: 60_000,
     retry: false,
   });
@@ -146,7 +150,7 @@ export const EvidenceReviewPage: React.FC = () => {
   const totalPages = reviewPage?.totalPages ?? 0;
   const eventOptions = useMemo(() => {
     const byId = new Map<string, { id: string; title: string }>();
-    for (const evt of eventsPage?.content ?? []) {
+    for (const evt of reviewEventOptions ?? []) {
       byId.set(evt.id, { id: evt.id, title: evt.title });
     }
     for (const item of items) {
@@ -158,7 +162,7 @@ export const EvidenceReviewPage: React.FC = () => {
       byId.set(pinnedEventOption.id, pinnedEventOption);
     }
     return Array.from(byId.values());
-  }, [eventsPage, items, pinnedEventOption, eventIdFilter]);
+  }, [reviewEventOptions, items, pinnedEventOption, eventIdFilter]);
 
   const selectedItem = useMemo<EvidenceReviewItem | null>(() => {
     const decidedSnapshot =

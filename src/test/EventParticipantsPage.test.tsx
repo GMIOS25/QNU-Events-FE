@@ -344,4 +344,51 @@ describe('EventParticipantsPage [QE-218]', () => {
     expect(screen.queryByText(LOADING_TEXT)).not.toBeInTheDocument();
     expect(checkedInCounter()).toBe(String(CHECKED_IN_COUNT));
   });
+
+  it('shows GPS suspicious warning details in the participants roster for a GPS event [QE-226]', async () => {
+    vi.mocked(eventsApi.fetchEvent).mockResolvedValue({
+      ...eventOf('GPS'),
+      allowedRadiusMeters: 75,
+    });
+    vi.mocked(eventsApi.fetchEventParticipants).mockResolvedValue({
+      ...participantsPage,
+      content: [
+        {
+          ...participant,
+          studentId: 'sv-gps-1',
+          fullName: 'Đỗ GPS Bất Thường',
+          attendanceMethod: 'GPS',
+          suspiciousFlag: true,
+          suspiciousReason: 'LOW_GPS_ACCURACY',
+          checkinDistanceMeters: 58.4,
+          gpsAccuracyMeters: 160,
+        },
+        {
+          ...participant,
+          studentId: 'sv-gps-2',
+          fullName: 'Ngô GPS Hợp Lệ',
+          attendanceMethod: 'GPS',
+          suspiciousFlag: false,
+          checkinDistanceMeters: 15,
+          gpsAccuracyMeters: 10,
+        },
+      ],
+      totalElements: 2,
+    });
+
+    renderParticipantsPage();
+    await screen.findByRole('heading', { name: EVENT_TITLE });
+    expect(screen.getByText(/Bán kính cho phép:\s*75\s*m/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: TOGGLE_NAME }));
+    const table = await screen.findByRole('table', { name: TABLE_NAME });
+    const rows = within(table).getAllByRole('row');
+    const [, suspiciousRow, normalRow] = rows;
+
+    expect(within(suspiciousRow).getByText('Vị trí cần kiểm tra')).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/58\.4\s*m/)).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/160\s*m/)).toBeInTheDocument();
+    expect(within(suspiciousRow).getByText(/LOW_GPS_ACCURACY|Độ chính xác GPS thấp/i)).toBeInTheDocument();
+    expect(within(normalRow).queryByText('Vị trí cần kiểm tra')).not.toBeInTheDocument();
+  });
 });
