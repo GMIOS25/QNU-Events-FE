@@ -19,7 +19,7 @@ USER 0
 RUN apk del --no-cache nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt \
     && apk upgrade --no-cache \
     && apk add --no-cache --upgrade 'nginx>=1.30.9-r0' \
-    && chown -R 101:101 /var/log/nginx /var/cache/nginx /run/nginx 2>/dev/null || true
+    && for d in /var/log/nginx /var/cache/nginx /run/nginx; do [ ! -d "$d" ] || chown -R 101:101 "$d"; done
 COPY --chown=101:101 deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=101:101 --from=builder /app/dist /usr/share/nginx/html
 USER 101
