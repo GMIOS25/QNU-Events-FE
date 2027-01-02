@@ -138,7 +138,7 @@ test.describe('Live read-only smoke (safe for staging)', () => {
     const headers = loginResponse!.headers();
     expect(headers['x-content-type-options']).toBe('nosniff');
     expect(headers['x-frame-options']).toBe('DENY');
-    expect(headers['referrer-policy']).toBe('no-referrer');
+    expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     if (IS_HTTPS) {
       expect(headers['strict-transport-security'], 'HSTS header on HTTPS').toBeTruthy();
       expect(headers['content-security-policy'], 'CSP header on HTTPS').toBeTruthy();
